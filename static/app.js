@@ -1,6 +1,7 @@
 /* Table annotation tool: browser side. No libraries, no build step.
  *
- * Table model: {nRows, nCols, cells: [{r, c, rs, cs, text, header, unclear, edited, padded, bbox, polygon, box_by}]}
+ * Table model: {nRows, nCols, cells: [{r, c, rs, cs, text, header, unclear, uncertain, edited, padded, bbox, polygon, box_by}]}
+ * uncertain: the model that pre-annotated the table was unsure of this cell (its JSON answer said "uncertain": true).
  * box_by: who made the box: 'model' (pre-annotation), 'grid' (the grid tool) or 'hand' (drawn or adjusted).
  * bbox [x0, y0, x1, y1] and polygon [[x, y], ...] are in pixels of the table image.
  * Every grid slot is covered by exactly one cell (checked before each save, here and on the server).
@@ -44,7 +45,7 @@ const q = () => 'annotator=' + encodeURIComponent(S.annotator);
 // Model: import, export, checks
 
 function newCell(r, c, rs = 1, cs = 1, text = '', extra = {}) {
-  return Object.assign({ r, c, rs, cs, text, header: false, unclear: false, edited: false, padded: false, bbox: null, polygon: null, box_by: null }, extra);
+  return Object.assign({ r, c, rs, cs, text, header: false, unclear: false, uncertain: false, edited: false, padded: false, bbox: null, polygon: null, box_by: null }, extra);
 }
 function emptyModel(nRows, nCols) {
   const cells = [];
@@ -266,7 +267,7 @@ function modelFromJSON(obj, repair = false) {
   const box = v => Array.isArray(v) && v.length === 4 && v.every(x => isFinite(+x)) ? v.map(Number) : null;
   const textOf = c => c.text != null ? String(c.text) : Array.isArray(c.content) ? c.content.map(l => (l && typeof l === 'object' ? l.text : l) || '').join(' ') : '';
   const cells = list.map(c => newCell(+c.row, +c.col, span(c.rowspan ?? c.row_span), span(c.colspan ?? c.col_span), repair ? normText(textOf(c)) : String(c.text || ''), {
-    header: !!c.header, unclear: !!c.unclear, edited: !!c.edited,
+    header: !!c.header, unclear: !!c.unclear, uncertain: c.uncertain === true || c.uncertain === 'true', edited: !!c.edited,
     bbox: box(c.bbox) || box(c.bbox_2d) || box(c.box_2d),
     polygon: Array.isArray(c.polygon) && c.polygon.length > 2 ? c.polygon.map(p => [+p[0], +p[1]]) : null,
   }));
@@ -301,6 +302,8 @@ function modelFromJSON(obj, repair = false) {
     if (cut) notes.push(`${cut} merged cell${cut > 1 ? 's' : ''} cut where another cell starts`);
     if (padded) notes.push(`${padded} missing cell${padded > 1 ? 's' : ''} added (striped)`);
     if (fixed) notes.push(`${fixed} cell${fixed > 1 ? 's' : ''} at the same place left out`);
+    const unsure = cells.filter(c => c.uncertain).length;
+    if (unsure) notes.push(`${unsure} cell${unsure > 1 ? 's' : ''} the model was unsure of (yellow)`);
   }
   const err = checkModel(m);
   return { model: err ? null : sortCells(m), notes: err ? notes.concat(['JSON table is not a valid grid: ' + err]) : notes };
@@ -422,7 +425,7 @@ const OPS = {
     const boxes = parts.map(c => c.bbox).filter(Boolean);
     const bys = new Set(parts.filter(c => c.bbox).map(c => c.box_by));
     const merged = newCell(rect.r0, rect.c0, rect.r1 - rect.r0 + 1, rect.c1 - rect.c0 + 1, text, {
-      header: parts.some(c => c.header), unclear: parts.some(c => c.unclear), edited: true,
+      header: parts.some(c => c.header), unclear: parts.some(c => c.unclear), uncertain: parts.some(c => c.uncertain), edited: true,
       bbox: boxes.length ? [Math.min(...boxes.map(b => b[0])), Math.min(...boxes.map(b => b[1])), Math.max(...boxes.map(b => b[2])), Math.max(...boxes.map(b => b[3]))] : null,
       polygon: parts.some(c => c.bbox && c.polygon && c.polygon.length > 2) ? mergedQuad(parts) : null,
       box_by: boxes.length ? (bys.size === 1 ? [...bys][0] : 'hand') : null,
@@ -443,7 +446,7 @@ const OPS = {
       m.cells.splice(m.cells.indexOf(c), 1);
       for (let r = c.r; r < c.r + c.rs; r++) for (let k = c.c; k < c.c + c.cs; k++) {
         const first = r === c.r && k === c.c;
-        const part = newCell(r, k, 1, 1, first ? c.text : '', { header: c.header, unclear: first && c.unclear, edited: true });
+        const part = newCell(r, k, 1, 1, first ? c.text : '', { header: c.header, unclear: first && c.unclear, uncertain: first && c.uncertain, edited: true });
         if (g && c.bbox) {
           const P = [crossPt(g.h[r], g.v[k]), crossPt(g.h[r], g.v[k + 1]), crossPt(g.h[r + 1], g.v[k + 1]), crossPt(g.h[r + 1], g.v[k])];
           setBox(part, bboxOf(P), isPoly(c) ? P : null, 'grid');
@@ -732,6 +735,7 @@ function annotationJSON() {
     n_rows: m.nRows, n_cols: m.nCols,
     cells: m.cells.map(c => {
       const o = { row: c.r, col: c.c, rowspan: c.rs, colspan: c.cs, text: c.text, header: !!c.header, unclear: !!c.unclear };
+      if (c.uncertain) o.uncertain = true;  // the model's doubt, kept to show it again (collect.py leaves it out)
       if (c.edited) o.edited = true;
       if (c.bbox) o.bbox = c.bbox;
       if (c.polygon) o.polygon = c.polygon;
@@ -1103,7 +1107,7 @@ function renderGrid() {
     for (let k = 0; k < m.nCols; k++) {
       const i = s[r][k], c = m.cells[i];
       if (c.r !== r || c.c !== k) continue;
-      const cls = [c.header && 'h', c.unclear && 'unc', c.edited && 'ed', c.padded && 'pad', !c.bbox && needsBox(c) && 'nb'].filter(Boolean).join(' ');
+      const cls = [c.header && 'h', c.unclear && 'unc', c.uncertain && 'mu', c.edited && 'ed', c.padded && 'pad', !c.bbox && needsBox(c) && 'nb'].filter(Boolean).join(' ');
       parts.push(`<td data-i="${i}"${c.rs > 1 ? ` rowspan="${c.rs}"` : ''}${c.cs > 1 ? ` colspan="${c.cs}"` : ''}${cls ? ` class="${cls}"` : ''}>${cellHTML(c.text)}</td>`);
     }
     parts.push('</tr>');
@@ -1144,6 +1148,7 @@ function renderCellbar() {
     if (c.rs > 1 || c.cs > 1) info.push(`merged ${c.rs}×${c.cs}`);
     if (c.header) info.push('header');
     if (c.unclear) info.push('unclear');
+    if (c.uncertain) info.push('model unsure');
     if (c.padded) info.push('added (row was short)');
     if (BX.on) info.push(boxWord(c));
   }
@@ -1156,7 +1161,8 @@ function renderCellbar() {
 function renderStats() {
   const m = S.model;
   const empty = m.cells.filter(c => !c.text).length, edited = m.cells.filter(c => c.edited).length, merged = m.cells.filter(c => c.rs > 1 || c.cs > 1).length;
-  $('#stats').textContent = `${m.nRows} rows × ${m.nCols} cols · ${m.cells.length} cells · ${merged} merged · ${empty} empty · ${edited} changed`;
+  const unsure = m.cells.filter(c => c.uncertain).length;
+  $('#stats').textContent = `${m.nRows} rows × ${m.nCols} cols · ${m.cells.length} cells · ${merged} merged · ${empty} empty · ${edited} changed` + (unsure ? ` · ${unsure} unsure` : '');
 }
 function setSel(r, c, extend = false) {
   if (BX.multi && !BX.keepMulti) BX.multi = null;
@@ -1164,6 +1170,18 @@ function setSel(r, c, extend = false) {
   r = clamp(r, 0, S.model.nRows - 1); c = clamp(c, 0, S.model.nCols - 1);
   if (extend) { S.sel.er = r; S.sel.ec = c; } else S.sel = { ar: r, ac: c, er: r, ec: c };
   renderSel();
+}
+/* The next cell the model was unsure of, after the one you are on (row by row; after the last, the first again). */
+function gotoUnsure() {
+  if (!S.model) return;
+  if (S.editing !== null) stopEditing(true);
+  const list = S.model.cells.filter(c => c.uncertain).sort((a, b) => a.r - b.r || a.c - b.c);
+  if (!list.length) return toast('No cell of this table is marked as unsure by the model.');
+  const a = S.model.cells[activeIndex()];
+  const next = list.find(c => c.r > a.r || (c.r === a.r && c.c > a.c)) || list[0];
+  if (!LS.get('unsure', true)) { LS.set('unsure', true); applyViewPrefs(); }
+  setSel(next.r, next.c);
+  toast(`Unsure ${list.indexOf(next) + 1} of ${list.length}`, 1200);
 }
 function move(dr, dc, extend) {
   const sel = S.sel, m = S.model;
@@ -1182,11 +1200,13 @@ function selectLines(axis) {
 }
 
 function applyViewPrefs() {
-  const mono = !!LS.get('mono', false), edits = !!LS.get('edits', true);
+  const mono = !!LS.get('mono', false), edits = !!LS.get('edits', true), unsure = !!LS.get('unsure', true);
   $('#grid').classList.toggle('mono', mono);
   $('#grid').classList.toggle('show-edits', edits);
+  $('#grid').classList.toggle('show-unsure', unsure);
   $('[data-op="mono"]').classList.toggle('on', mono);
   $('[data-op="edits"]').classList.toggle('on', edits);
+  $('[data-op="unsure"]').classList.toggle('on', unsure);
 }
 
 // ------------------------------------------------------------------------------------------
@@ -1559,8 +1579,8 @@ function runOp(op) {
   if (op.startsWith('grid:')) return gridOp(op.slice(5));
   if (op.startsWith('gline:')) return gridLineOp(op);
   if (op.startsWith('gcell:')) return gridCellOp(op);
-  if (op === 'mono' || op === 'edits') {
-    LS.set(op, !LS.get(op, op === 'edits')); applyViewPrefs(); return;
+  if (op === 'mono' || op === 'edits' || op === 'unsure') {
+    LS.set(op, !LS.get(op, op !== 'mono')); applyViewPrefs(); return;
   }
   if (op === 'font-up' || op === 'font-down') {
     const f = clamp(LS.get('font', 14) + (op === 'font-up' ? 1 : -1), 10, 24);
@@ -1861,6 +1881,7 @@ const KEY_ACTIONS = [  // [id, group, what it does, default keys]
   ['del', 'Table', 'Delete rows, columns or cells (then R, C, L or U)', [{ ctrl: true, key: '-' }]],
   ['header', 'Table', 'Header on / off', [{ ctrl: true, key: 'b' }]],
   ['unclear', 'Table', 'Unclear on / off', [{ ctrl: true, key: 'u' }]],
+  ['nextunsure', 'Table', 'Go to the next cell the model was unsure of (yellow)', [{ key: 'F8' }]],
   ['sup', 'Text', 'Superscript', [{ ctrl: true, key: '.' }]],
   ['sub', 'Text', 'Subscript', [{ ctrl: true, key: ',' }]],
   ['math', 'Text', 'Formula (LaTeX between $…$)', []],
@@ -1971,6 +1992,7 @@ function runKeyAction(act) {
     case 'merge': case 'split': case 'header': case 'unclear': return apply(act, OPS[act]);
     case 'row-above': case 'row-below': case 'col-left': case 'col-right': return apply('insert', OPS[act]);
     case 'del': return askDelete();
+    case 'nextunsure': return gotoUnsure();
     case 'sup': case 'sub': case 'math': return wrapRich(act);
     case 'symbols': return click('#sym-btn') || toast('Ω Symbols is not shown here.');
     case 'replace': return replaceDialog();
@@ -4888,7 +4910,7 @@ function rvBuild() {
     P.cells.forEach((c, i) => map.set(i, [i]));
     if (mode === 'text') {
       const tp = textPlan(sm, P); how = tp.how;
-      for (const [c, t, xs] of tp.plan) if (t !== c.text) items.push({ i: idx.get(c), kind: 'text', old: c.text, neu: t, on: true, srcBox: boxOfCells(xs) });
+      for (const [c, t, xs] of tp.plan) if (t !== c.text) items.push({ i: idx.get(c), kind: 'text', old: c.text, neu: t, on: true, srcBox: boxOfCells(xs), srcUnsure: xs.some(x => x.uncertain), mineUnsure: !!c.uncertain });
     } else {
       const mb = matchBoxes(sm, P); how = mb.how;
       for (const [c, parts] of mb.out) {
@@ -4905,18 +4927,18 @@ function rvBuild() {
     how = tp.how;
     const used = new Set([].concat(...map.values()));
     m.cells.forEach((c, i) => { if (!used.has(i) && c.text) lost.push(i); });
-    const flags = (c, xs) => { c.unclear = xs.some(x => x.unclear); c.edited = xs.some(x => x.edited); };
+    const flags = (c, xs) => { c.unclear = xs.some(x => x.unclear); c.uncertain = xs.some(x => x.uncertain); c.edited = xs.some(x => x.edited); };
     if (mode === 'full') {
       P.cells.forEach((c, i) => {
         const my = mine.get(i), old = my ? my.t : '';
-        if (old !== c.text) items.push({ i, kind: 'text', old, neu: c.text, on: true, mine: my ? my.xs : [], srcBox: boxOfCells([sm.cells[i]]) });
+        if (old !== c.text) items.push({ i, kind: 'text', old, neu: c.text, on: true, mine: my ? my.xs : [], srcBox: boxOfCells([sm.cells[i]]), srcUnsure: !!c.uncertain, mineUnsure: !!my && my.xs.some(x => x.uncertain) });
       });
     } else {
       P.cells.forEach((c, i) => {
         const my = mine.get(i);
         c.text = my ? my.t : '';
         if (my) { flags(c, my.xs); c.header = c.header || my.xs.some(x => x.header); if (my.t) RV.mineText++; }
-        else { c.unclear = false; c.edited = false; }
+        else { c.unclear = false; c.uncertain = false; c.edited = false; }
       });
     }
     // boxes of the new cells
@@ -4964,7 +4986,9 @@ function rvBuild() {
   const lostNote = lost.length ? ` <b class="rv-warn">${lost.length} of your cells with text have no place in the new table (red in Now): that text is not kept.</b>` : '';
   $('#rv-info').innerHTML = what + lostNote + (src.notes.length ? ` <span class="muted">Notes: ${esc(src.notes.join(' · '))}</span>` : '');
   const sw = (c, t) => `<span><i class="sw ${c}"></i>${t}</span>`;
+  const unsure = m.cells.some(c => c.uncertain) || P.cells.some(c => c.uncertain) || items.some(it => it.srcUnsure);
   $('#rv-legend').innerHTML = (items.length ? sw('on', 'change taken') + sw('off', 'change not taken (click a cell, a column letter or a row number to switch)') : '')
+    + (unsure ? '<span><u class="rv-mu">abc</u> the model was unsure of this cell</span>' : '')
     + (RV.same ? (items.length ? sw('was', 'in Now: the cells that change') : '') : sw('lost', 'your text with no place in the new table') + sw('fresh', 'new cell: nothing of yours goes there'));
   $('#rv-now-size').textContent = sz(m);
   $('#rv-after-size').textContent = sz(P);
@@ -5007,6 +5031,7 @@ function rvPaint() {
     if (ks.length) cls += ks.some(k => items[k].on) ? ' chg' : ' chg off';
     if (lost.has(i)) cls += ' lost';
     if (same && ks.length && items[ks[0]].kind === 'box') cls += ' bx';
+    if (c.uncertain) cls += ' mu';
     return [cls, c.text];
   });
   after.innerHTML = rvTable(P, (c, i) => {
@@ -5014,6 +5039,7 @@ function rvPaint() {
     let cls = c.header ? 'hd' : '', text = c.text;
     if (it) { cls += it.on ? ' chg' : ' chg off'; if (it.kind === 'text') text = it.on ? it.neu : it.old; else cls += ' bx'; }
     if (!same && !RV.map.has(i)) cls += ' fresh';
+    if (it && it.kind === 'text' ? (it.on ? it.srcUnsure : it.mineUnsure) : c.uncertain) cls += ' mu';
     return [cls, text];
   });
   RV.syncing = false;
@@ -5219,6 +5245,7 @@ function rvResult() {
     if (it.kind === 'text') {
       c.text = it.on ? it.neu : it.old;
       if (it.on) c.padded = false;
+      c.uncertain = it.on ? !!it.srcUnsure : !!it.mineUnsure;
       if (!it.on && it.mine && it.mine.length) { c.unclear = it.mine.some(x => x.unclear); c.edited = it.mine.some(x => x.edited); }
     } else if (it.on) { c.bbox = it.neu.bbox.slice(); c.polygon = it.neu.polygon ? it.neu.polygon.map(p => p.slice()) : null; c.box_by = 'model'; }
     else if (RV.same) { const o = m.cells[it.i]; c.bbox = o.bbox ? o.bbox.slice() : null; c.polygon = o.polygon; c.box_by = o.box_by; }
@@ -5337,7 +5364,7 @@ function cmpCompute() {
   if (mode === 'text') {
     const tp = textPlan(sm, m); how = tp.how;
     for (const [c, t, xs] of tp.plan) {
-      const mi = idxM.get(c), d = t !== c.text ? diffs.push({ my: mi, kind: 'text', old: c.text, neu: t }) - 1 : -1;
+      const mi = idxM.get(c), d = t !== c.text ? diffs.push({ my: mi, kind: 'text', old: c.text, neu: t, unsure: xs.some(x => x.uncertain) }) - 1 : -1;
       link(mi, xs.map(x => idxS.get(x)), d);
     }
   } else if (mode === 'boxes') {
@@ -5380,6 +5407,7 @@ function cmpRefresh() {
     if (d === undefined) { if (CMP.mode !== 'boxes' || c.bbox) cls += ' nomatch'; }
     else if (df) cls += df.kind === 'structure' ? ' cs cs-' + df.why : ' cd' + (df.kind === 'box' ? ' bx' : '');
     if (CMP.selT.has(j)) cls += ' csel';
+    if (c.uncertain) cls += ' mu';
     return [cls, c.text];
   });
   body.scrollTop = keep[0]; body.scrollLeft = keep[1];
@@ -5455,7 +5483,7 @@ function cmpTake(ds) {
   const ok = apply(part === 'text' ? 'cmp_text' : 'cmp_box', () => {
     for (const d of ds) {
       const c = S.model.cells[d.my];
-      if (d.kind === 'text') { c.text = d.neu; c.padded = false; }
+      if (d.kind === 'text') { c.text = d.neu; c.padded = false; c.uncertain = !!d.unsure; }
       else setBox(c, d.neu.bbox.slice(), d.neu.polygon ? d.neu.polygon.map(p => p.slice()) : null, 'model');
     }
     const sf = S.meta.started_from || {}, mixed = (sf.mixed || []).slice(), last = mixed[mixed.length - 1];
@@ -5809,6 +5837,7 @@ function helpSections() {
     [hpCell('act', 'B3') + hpCell('sel'), 'Blue outline: the cell you are on; light blue: the other selected cells'],
     [hpCell('ed', '12'), 'Green corner, top left: you changed this cell', 'Its text or its structure. Only a reminder: [Changes], at the bottom right of the table, hides or shows it.'],
     [hpCell('unc', '12'), 'Orange outline and ?: unclear reading, {Ctrl+U}'],
+    [hpCell('mu', '12'), 'Yellow: the model that pre-annotated the table was unsure of this cell', 'From its answer ("uncertain": true). Only a hint for checking: it stays when you change the cell, is not part of the annotation that is collected, and [Unsure], at the bottom right of the table, hides or shows it. {F8}: the next one.'],
     [hpCell('h', 'Ages'), 'Grey and bold: header cell, {Ctrl+B}'],
     [hpCell('pad'), 'Striped: an empty cell added to fill a short row of the source', 'Check that this row really has a cell there.'],
     [hpCell('q', '"'), 'Purple ": a ditto mark'],

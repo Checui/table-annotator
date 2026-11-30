@@ -17,6 +17,9 @@
   --wip-soft: #e5e8fb;
   --flag: #c2410c;
   --unclear: #e08a00;
+  --unsure: #fff1b3;    /* cell the model was unsure of (its answer's "uncertain") */
+  --unsure-h: #efe3a6;  /* the same, header cell */
+  --unsure-line: #d97706;
   --edited: #2c8a4f;
   --guide: #e5484d;
   --boxact: #f97316;
@@ -327,6 +330,8 @@ button.danger-bg:hover { background: #9a3412; }
 }
 #grid td.h { background: var(--header-bg); font-weight: 600; }
 #grid td.pad { background-image: repeating-linear-gradient(135deg, transparent 0 6px, #eef0f3 6px 8px); }
+#grid.show-unsure td.mu { background-color: var(--unsure); }
+#grid.show-unsure td.h.mu { background-color: var(--unsure-h); }
 #grid td.unc { box-shadow: inset 0 0 0 2px var(--unclear); }
 #grid td.unc::after { content: "?"; position: absolute; right: 2px; top: 0; font-size: 10px; font-weight: 700; color: var(--unclear); }
 #grid.show-edits td.ed::before {
@@ -446,6 +451,9 @@ table.rv-t { border-collapse: separate; border-spacing: 0; font-size: 12px; }
 .rv-t td.lost { background: #fee2e2; box-shadow: inset 0 0 0 1.5px #dc2626; text-decoration: line-through; text-decoration-color: #dc2626; }
 .rv-t td.fresh { background-image: repeating-linear-gradient(45deg, transparent 0 4px, rgba(37, 99, 217, .09) 4px 8px); }
 .rv-t td.hov { outline: 2.5px solid var(--boxact); outline-offset: -2px; }
+.rv-t td.mu { text-decoration: underline wavy var(--unsure-line); text-decoration-thickness: 1.5px; text-underline-offset: 3px; }
+.rv-t td.mu:empty::after { content: "~"; color: var(--unsure-line); font-weight: 700; }
+.rv-legend .rv-mu { text-decoration: underline wavy var(--unsure-line); text-decoration-thickness: 1.5px; text-underline-offset: 3px; margin-right: 5px; }
 .rv-detail { min-height: 26px; padding: 6px 2px 0; font-size: 13px; color: #3b4555; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rv-detail del { background: #fee2e2; color: #b91c1c; }
 .rv-detail ins { background: #dcfce7; color: #166534; text-decoration: none; }
@@ -570,6 +578,7 @@ body.hp-dragging, body.hp-dragging * { user-select: none !important; }
 .hp-cell.act { outline: 2px solid var(--accent); outline-offset: -2px; background: var(--accent-soft); }
 .hp-cell.sel { background: var(--accent-softer); }
 .hp-cell.ed::before { content: ""; position: absolute; left: 0; top: 0; border-style: solid; border-width: 7px 7px 0 0; border-color: var(--edited) transparent transparent transparent; opacity: .85; }
+.hp-cell.mu { background-color: var(--unsure); }
 .hp-cell.unc { box-shadow: inset 0 0 0 2px var(--unclear); }
 .hp-cell.unc::after { content: "?"; position: absolute; right: 2px; top: -1px; font-size: 10px; font-weight: 700; color: var(--unclear); }
 .hp-cell.h { background: var(--header-bg); font-weight: 600; }
