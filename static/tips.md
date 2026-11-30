@@ -9,6 +9,13 @@ How to do things quickly in the tool.
   it is **Show boxes** / **Show lines**. **Ctrl+H** does the same anywhere: tap it to hide or show, hold it to hide
   them only while you hold it. Right-click "Show boxes" (or ☀ Display ▾) to choose another key.
 - **⇆ Layout** puts the image above the table, useful for wide tables.
+- A table with no pre-annotation asks its size in a panel over the table: zoom the image first to count the rows
+  and columns; "Show this size on the image" draws dashed guide lines.
+- Zoomed in, the image only moves to show the selected cell when you select another cell, not when a line or a box
+  changes.
+- Zoomed in, in box mode or the grid (where a drag draws a box or moves a line): the arrows ◀ ▶ ▲ ▼ at the edges of
+  the image move it (click: a third of the view, hold: keeps moving). Also the wheel (up, down), Shift+wheel (left,
+  right), Space+drag or the middle button.
 - **Ctrl+Enter**: done, next table. **Ctrl+Z** undoes anything, the structure too.
 - Right-click a cell: every structure operation in one menu.
 - Copy and paste work with Excel; one value pasted on a selection fills every selected cell.

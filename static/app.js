@@ -867,7 +867,7 @@ function nextTodo(fromId) {
 // Editor: open a table
 
 async function openTask(tid) {
-  endAssign(); polyCancel(); BX.none = false; BX.lastGrid = null;
+  endAssign(); polyCancel(); sizeAskClose(); BX.none = false; BX.lastGrid = null;
   const cmpWas = CMP && { name: CMP.src.name, mode: CMP.mode };  // the same source is compared on the next table
   if (CMP) { CMP = null; $('#cmp').hidden = true; cmpOverlay(); }
   await leaveTask();
@@ -922,7 +922,7 @@ async function openTask(tid) {
   renderSel();
   $('#gridwrap').focus();
   if (cmpWas && detail.pre[cmpWas.name] && importSource(cmpWas.name).model) cmpOpen(batchSource(cmpWas.name), cmpWas.mode);
-  if (!ann && !Object.keys(detail.pre).length) setTimeout(() => emptyGridDialog(true), 50);
+  if (!ann && !Object.keys(detail.pre).length) setTimeout(() => { if (S.tid === tid) sizeAsk(); }, 50);
 }
 /* First source in the batch order that is usable; a source cut off or much smaller than the others is passed over. */
 function defaultSource() {
@@ -1289,6 +1289,12 @@ let pendingDelete = false;
 
 document.addEventListener('keydown', e => {
   if (!$('#modal-back').hidden) { if (modalOpts.onKey && modalOpts.onKey(e)) return; if (e.key === 'Escape') closeModal(); return; }
+  if ($('#size-ask')) {  // the size panel is open: the keys do not reach the table under it
+    if (e.target.closest && e.target.closest('#size-ask')) return;
+    if (e.key === 'Escape') { e.preventDefault(); sizeAskClose(); }
+    else if (!e.ctrlKey && !e.metaKey && !e.altKey && /^[0-9]$/.test(e.key)) { e.preventDefault(); const r = $('#sa-rows'); r.focus(); r.value = e.key; sizeAskPreview(); }
+    return;
+  }
   if (S.view !== 'edit') return;
   const k = e.key, ctrl = e.ctrlKey || e.metaKey, act = keyAction(e);
   if (act === 'hide') { e.preventDefault(); if (!e.repeat && !HK.down) { toggleMarks(); HK.down = { t: Date.now(), b: keysOf('hide').find(b => keyMatches(b, e)) }; } return; }
@@ -1635,11 +1641,13 @@ function loadImage() {
     drawGuide();
     drawBoxes();
     drawOverlay();
+    sizeAskPreview();
   };
   img.src = S.detail.image_url;
 }
 function imgApply() {
   $('#imgstage').style.transform = `translate(${IV.tx}px, ${IV.ty}px) scale(${IV.scale})`;
+  panPadShow();
   $('#zoom-label').textContent = Math.round(IV.scale * 100) + '%';
   if (IV.scale !== IV.lastScale) {  // sizes in screen pixels: handles, grid ends and labels
     IV.lastScale = IV.scale;
@@ -1673,6 +1681,41 @@ function imgKeepView(change) {
   if (IV.h * IV.scale < H) IV.ty = mode === 'width' ? 0 : (H - IV.h * IV.scale) / 2;  // shorter than the pane: as Width / Fit place it
   imgApply();
 }
+/* Box mode (and the grid): arrows at the edges of the image move it when it is zoomed in, since a drag there draws a
+   box or moves a line. A click moves it a third of the view; held down, it keeps moving. An arrow is shown only on a
+   side where there is more image to see. */
+function panPadShow() {
+  const pad = $('#pan-pad');
+  if (!pad) return;
+  const v = $('#imgview'), W = v.clientWidth, H = v.clientHeight, m = 2;
+  const more = { l: IV.tx < -m, r: IV.tx + IV.w * IV.scale > W + m, u: IV.ty < -m, d: IV.ty + IV.h * IV.scale > H + m };
+  for (const b of pad.children) { const on = !!IV.w && more[b.dataset.pan]; if (b.hidden === on) b.hidden = !on; }
+}
+function panBy(dir, d) {
+  const v = $('#imgview'), W = v.clientWidth, H = v.clientHeight, iw = IV.w * IV.scale, ih = IV.h * IV.scale;
+  if (dir === 'l' || dir === 'r') IV.tx = clamp(IV.tx + (dir === 'l' ? d : -d), Math.min(0, W - iw), Math.max(0, W - iw));
+  else IV.ty = clamp(IV.ty + (dir === 'u' ? d : -d), Math.min(0, H - ih), Math.max(0, H - ih));
+  imgApply();
+}
+(() => {
+  let hold = null;
+  const stop = () => { if (hold) { clearTimeout(hold.t); cancelAnimationFrame(hold.raf); hold = null; } };
+  $('#pan-pad').addEventListener('pointerdown', e => {
+    const b = e.target.closest('.pan-btn');
+    if (!b || e.button !== 0) return;
+    e.preventDefault(); e.stopPropagation();
+    stop();
+    const dir = b.dataset.pan, v = $('#imgview'), span = dir === 'l' || dir === 'r' ? v.clientWidth : v.clientHeight;
+    b.setPointerCapture(e.pointerId);
+    panBy(dir, span / 3);
+    hold = { t: setTimeout(() => {  // held: about one view per second
+      let last = performance.now();
+      const step = now => { if (!hold) return; panBy(dir, span * (now - last) / 1000); last = now; hold.raf = requestAnimationFrame(step); };
+      hold.raf = requestAnimationFrame(step);
+    }, 350), raf: 0 };
+  });
+  for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) $('#pan-pad').addEventListener(ev, stop);
+})();
 function imgZoom(f, cx, cy) {
   const v = $('#imgview');
   if (cx === undefined) { cx = v.clientWidth / 2; cy = v.clientHeight / 2; }
@@ -2237,8 +2280,10 @@ function drawOverlay() {
   const ai = activeIndex();
   if (BOX[ai]) { BOX[ai].classList.add('act'); boxSel.push(BOX[ai]); }
   drawHandles();
-  const a = S.model.cells[ai], focus = a && a.bbox;
-  if (focus && IV.w && !BX.drag && !BX.multi) {  // keep the selected cell's box in view
+  const a = S.model.cells[ai], focus = a && a.bbox, fkey = a && `${S.tid}|${a.r},${a.c}|${BX.on}`;
+  const moved = fkey !== BX.focusKey;
+  if (focus && IV.w && !BX.drag) BX.focusKey = fkey;
+  if (focus && IV.w && !BX.drag && !BX.multi && moved) {  // keep the selected cell's box in view (when the selection moves)
     const v = $('#imgview'), W = v.clientWidth, H = v.clientHeight;
     const x0 = focus[0] * IV.scale + IV.tx, y0 = focus[1] * IV.scale + IV.ty, x1 = focus[2] * IV.scale + IV.tx, y1 = focus[3] * IV.scale + IV.ty;
     const mx = Math.min(60, W * 0.1), my = Math.min(60, H * 0.12);
@@ -5677,20 +5722,67 @@ function newTableDialog() {
       + (res.dropped ? `; ${res.dropped} outside the grid left out` : '') + '. Off by some rows or columns? Click a box, Move to cell…, "all the boxes".' : ''), 9000);
   };
 }
-function emptyGridDialog(first) {
-  openModal(`<h2>${first ? 'No pre-annotation for this table' : 'Start from an empty grid'}</h2>
-    <p>${first ? 'Set the size of the table. You can add or delete rows and columns later.' : 'The table on the right is replaced by an empty grid. You can undo with Ctrl+Z.'}</p>
-    <div class="row"><label>Rows <input type="number" id="eg-rows" min="1" max="500" value="${first ? 10 : S.model.nRows}"></label>
-    <label>Columns <input type="number" id="eg-cols" min="1" max="200" value="${first ? 5 : S.model.nCols}"></label></div>
-    <div class="actions"><button data-close>${first ? 'Keep 10 × 5' : 'Cancel'}</button><button class="primary" id="eg-ok">Create grid</button></div>`);
-  $('#eg-rows').select();
-  $('#eg-ok').onclick = () => {
-    const r = clamp(parseInt($('#eg-rows').value, 10) || 1, 1, 500), c = clamp(parseInt($('#eg-cols').value, 10) || 1, 1, 200);
-    closeModal();
+/* No pre-annotation for this table: the size of the table is asked in a panel over the table only, so the image
+   stays in view and can be zoomed and moved to count the rows and columns. "Show this size on the image": evenly
+   spaced dashed lines over the whole image, as a guide (remembered). Esc or "Keep": the 10 × 5 grid stays. */
+function sizeAsk() {
+  sizeAskClose();
+  const m = S.model, el = document.createElement('div');
+  el.id = 'size-ask';
+  el.innerHTML = `<div class="sa-card" role="dialog" aria-labelledby="sa-title">
+    <h2 id="sa-title">No pre-annotation for this table</h2>
+    <p>Count the rows and columns on the image first (Ctrl+wheel: zoom, drag: move it, click: a row guide), then set the
+      size of the table. You can add or delete rows and columns later.</p>
+    <div class="row"><label>Rows <input type="number" id="sa-rows" min="1" max="500" value="${m.nRows}"></label>
+      <label>Columns <input type="number" id="sa-cols" min="1" max="200" value="${m.nCols}"></label></div>
+    <label class="toggle"><input type="checkbox" id="sa-show"${LS.get('sizeprev', false) ? ' checked' : ''}> Show this size on the image (evenly spaced lines, only a guide)</label>
+    <div class="actions"><button id="sa-keep">Keep ${m.nRows} × ${m.nCols}</button><button class="primary" id="sa-ok">Create grid</button></div>
+  </div>`;
+  $('#gridpane').appendChild(el);
+  const size = () => [clamp(parseInt($('#sa-rows').value, 10) || 1, 1, 500), clamp(parseInt($('#sa-cols').value, 10) || 1, 1, 200)];
+  const ok = () => {
+    const [r, c] = size();
+    sizeAskClose();
+    if (r === S.model.nRows && c === S.model.nCols) return;  // the size it has: nothing to change
     apply('restart', () => { S.model = emptyModel(r, c); S.sel = { ar: 0, ac: 0, er: 0, ec: 0 }; return 'restart'; });
     S.meta.started_from = { source: null, mode: 'empty', time: new Date().toISOString() };
     setImportNotes([]); renderSourceSelect();
+    toast(`New ${r} × ${c} table. Rows and columns can still be added or deleted (toolbar, or right-click).`, 4000);
   };
+  $('#sa-ok').onclick = ok;
+  $('#sa-keep').onclick = () => sizeAskClose();
+  $('#sa-show').onchange = () => { LS.set('sizeprev', $('#sa-show').checked); sizeAskPreview(); };
+  for (const id of ['#sa-rows', '#sa-cols']) {
+    $(id).addEventListener('input', sizeAskPreview);
+    $(id).addEventListener('keydown', e => {
+      if (e.key === 'Enter') { e.preventDefault(); ok(); }
+      else if (e.key === 'Escape') { e.preventDefault(); sizeAskClose(); }
+      e.stopPropagation();
+    });
+  }
+  sizeAskPreview();
+  $('#sa-rows').focus({ preventScroll: true }); $('#sa-rows').select();
+}
+function sizeAskClose() {
+  const el = $('#size-ask');
+  if (!el) return;
+  const had = el.contains(document.activeElement);
+  el.remove();
+  sizeAskPreview();
+  if (had && S.view === 'edit') $('#gridwrap').focus({ preventScroll: true });
+}
+/* The dashed guide lines of the size panel on the image (none when the panel is closed or the box is unticked). */
+function sizeAskPreview() {
+  const svg = $('#overlay');
+  if (!svg) return;
+  $$('.sa-prev', svg).forEach(n => n.remove());
+  const on = $('#size-ask') && $('#sa-show') && $('#sa-show').checked;
+  if (!on || !IV.w) return;
+  const r = clamp(parseInt($('#sa-rows').value, 10) || 1, 1, 500), c = clamp(parseInt($('#sa-cols').value, 10) || 1, 1, 200);
+  const g = svgEl('g', {}, 'sa-prev');
+  for (let i = 1; i < r; i++) g.appendChild(svgEl('line', { x1: 0, y1: IV.h * i / r, x2: IV.w, y2: IV.h * i / r, 'vector-effect': 'non-scaling-stroke' }));
+  for (let k = 1; k < c; k++) g.appendChild(svgEl('line', { x1: IV.w * k / c, y1: 0, x2: IV.w * k / c, y2: IV.h, 'vector-effect': 'non-scaling-stroke' }));
+  svg.appendChild(g);
 }
 
 // ------------------------------------------------------------------------------------------
@@ -5814,6 +5906,7 @@ function helpSections() {
     ['[names]', 'Write the cell name in each box, to check them'],
     ['right-click a box', 'Merge, move to another cell, fit, remove; a new row or column with boxes of the same size'],
     ['Space+drag | middle button', 'Move the image'],
+    ['[◀] [▶] [▲] [▼] at the edges of the image', 'Move the zoomed image left, right, up or down (box mode and grid)', 'A click moves it a third of the view; hold it to keep moving. An arrow shows only on a side where there is more image. Also: the wheel (up and down), {Shift}+wheel (left and right), {Space}+drag or the middle button.'],
     ['Ctrl+H', 'Hide the boxes and grid lines, to see the page under them', 'Tap it: hidden until you tap it again (or tick “Show boxes” / “Show lines” above the image). Hold it: hidden only while you hold it. Also in View. Another key: [⌨] (or right-click “Show boxes”).'],
     ['Delete', 'Remove the box of the selected cells'],
     ['Esc', 'Cancel the box being drawn'],
