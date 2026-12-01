@@ -186,6 +186,23 @@
           <div id="cmp-body" tabindex="0"></div>
         </div>
       </div>
+      <div id="srctext" class="closed">
+        <div id="st-grip" title="Drag to make the source text taller or lower"></div>
+        <div id="st-head">
+          <button id="st-toggle" class="ghost" title="Show / hide the source text of this table: text from the dataset that helps to read the image (not ground truth: the image wins)"><span id="st-arrow">▸</span> Source text</button>
+          <span id="st-sum" class="muted"></span>
+          <button id="st-help" class="ghost icon" title="What is this text? Where does each tab come from?">?</button>
+          <span class="seg st-open-only" id="st-tabs"></span>
+          <span class="spacer"></span>
+          <input id="st-find" class="st-open-only" type="search" placeholder="Find in the text…" spellcheck="false" title="Find a word in the source text (capitals, accents and ſ do not matter). Enter: next, Shift+Enter: previous">
+          <span id="st-count" class="muted st-open-only"></span>
+          <button id="st-put" class="st-open-only" title="Put the text you selected here (or the line you clicked) in the selected cell of the table; while you type in a cell, at the cursor. Double-click a line or a table cell does the same. Ctrl+Z undoes it">→ Cell</button>
+          <button id="st-import" class="ghost" title="Show a text file (.txt or .json) for this table in this panel. It is only shown, nothing is saved">Import text…</button>
+          <input type="file" id="st-file" accept=".txt,.json,.md,.csv,.tsv,.xml" hidden>
+        </div>
+        <div id="st-about" hidden></div>
+        <div id="st-body"></div>
+      </div>
       <div id="statusbar"><span id="stats"></span><span id="import-notes"></span><span class="spacer"></span>
         <span class="view-tools"><button data-op="font-down" title="Smaller text">A−</button><button data-op="font-up" title="Larger text">A+</button><button data-op="mono" title="Fixed-width font (digits line up)">Mono</button><button data-op="edits" title="Show / hide the green mark on cells you changed">Changes</button><button data-op="unsure" title="Show / hide the yellow on cells the model was unsure of (F8: the next one)">Unsure</button></span></div>
     </section>

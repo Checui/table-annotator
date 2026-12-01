@@ -636,3 +636,49 @@ body.hp-dragging, body.hp-dragging * { user-select: none !important; }
 #ky-msg.bad { color: #b91c1c; font-weight: 600; }
 #hk-now { font: 600 15px ui-monospace, Consolas, monospace; padding: 2px 8px; border: 1px solid var(--line); border-radius: 6px; background: #f8fafc; }
 #hk-msg.bad { color: #b91c1c; }
+
+/* Source text panel (text/<table id>.json): under the table, closed by default */
+#srctext { position: relative; flex: 0 0 auto; display: flex; flex-direction: column; border-top: 1px solid var(--line); background: #fbfbfc; min-height: 0; }
+#srctext.closed .st-open-only, #srctext.closed #st-body, #srctext.closed #st-grip { display: none; }
+#st-grip { position: absolute; left: 0; right: 0; top: -5px; height: 9px; cursor: row-resize; z-index: 6; }
+#st-grip:hover, #st-grip.drag { background: var(--accent-soft); box-shadow: inset 0 3px 0 var(--accent); }
+#st-head { display: flex; align-items: center; gap: 6px; padding: 2px 8px; font-size: 12px; min-height: 28px; flex-wrap: wrap; }
+#st-head .spacer { flex: 1; }
+#st-toggle { font-weight: 600; padding: 2px 6px; }
+#st-sum { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 46ch; }
+#st-tabs button small { color: inherit; opacity: .75; margin-left: 3px; font-weight: 400; }
+#st-tabs button .st-hits { background: #fde68a; color: #713f12; border-radius: 8px; padding: 0 5px; margin-left: 4px; font-weight: 600; }
+#st-find { width: 15em; font-size: 12px; padding: 2px 6px; }
+#st-body { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 4px 12px 12px; background: #fff; border-top: 1px solid var(--line); font-size: 13px; line-height: 1.45; outline: none; }
+#st-body .st-note { color: var(--muted); font-size: 12px; margin: 4px 0 8px; max-width: 110ch; }
+#st-body .st-note b { color: #374151; font-weight: 600; }
+#st-body .st-err { color: #b91c1c; margin: 6px 0; }
+.st-line { padding: 0 5px; border-radius: 3px; white-space: pre-wrap; cursor: default; }
+.st-line.gap { margin-top: 7px; }
+.st-line.in { font-weight: 600; }
+.st-line.pos { cursor: pointer; }
+.st-line.pos:hover { background: var(--accent-softer); }
+.st-line.sel { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
+.st-line .st-partial { font-size: 10.5px; color: #92400e; background: #fef3c7; border-radius: 3px; padding: 0 4px; margin-left: 6px; font-weight: 400; }
+.st-block { margin: 3px 0; white-space: pre-wrap; }
+.st-block.h { font-weight: 600; margin-top: 8px; }
+.st-block .lbl { color: var(--muted); font-size: 11px; margin-right: 6px; font-style: italic; }
+.st-tabinfo { font-size: 11.5px; color: var(--muted); margin: 10px 0 2px; }
+.st-tabinfo.low { color: #92400e; }
+table.st-tab { border-collapse: collapse; margin: 2px 0 8px; font-size: 12.5px; background: #fff; }
+table.st-tab td { border: 1px solid #d6d9de; padding: 1px 6px; vertical-align: top; white-space: pre-wrap; cursor: default; }
+table.st-tab td.hd { background: #f3f5f8; font-weight: 600; }
+table.st-tab td:hover { background: var(--accent-softer); }
+table.st-tab td.sel { background: var(--accent-soft); }
+mark.st-m { background: #fde68a; color: inherit; padding: 0; border-radius: 2px; }
+mark.st-m.cur { background: #f59e0b; }
+#overlay .st-ov .sl { fill: rgba(37, 99, 217, .14); stroke: #2563d9; stroke-width: 2.2; vector-effect: non-scaling-stroke; }
+#overlay .st-ov .sl.sel { fill: rgba(37, 99, 217, .22); stroke-width: 3; }
+#st-help { width: 20px; height: 20px; min-width: 0; padding: 0; border-radius: 50%; border: 1px solid var(--line-strong, #c5cad3); font-weight: 700; font-size: 12px; line-height: 18px; color: var(--muted); background: #fff; }
+#st-help:hover, #st-help.on { color: #fff; background: var(--accent); border-color: var(--accent); }
+#st-about { position: absolute; left: 8px; bottom: calc(100% + 6px); z-index: 30; max-width: min(78ch, calc(100% - 16px)); max-height: 60vh; overflow: auto;
+  background: #fff; border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 28px rgba(15, 23, 42, .18); padding: 10px 14px; font-size: 12.5px; line-height: 1.5; }
+#st-about h4 { margin: 8px 0 2px; font-size: 12.5px; }
+#st-about h4:first-child { margin-top: 0; }
+#st-about p { margin: 0 0 4px; color: #374151; }
+#st-about .muted { font-size: 11.5px; }

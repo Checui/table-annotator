@@ -29,6 +29,7 @@ you once to allow the page to edit the folder.
 ├── batch.json            optional: name, sources (order), prefill, special_chars, boxes, box_prefill, box_formats
 ├── pre/<source>/         optional: each model's answer per table, <table_id>.html (or .txt holding an HTML table)
 │                         or <table_id>.json (cells with boxes)
+├── text/                 optional: <table_id>.json or .txt, text that helps to read the image (Source text panel)
 └── annotations/<name>/   written by the tool: <table_id>.json and <table_id>.html, _log.jsonl, _history/
 ```
 
@@ -63,6 +64,29 @@ is the image's file name without its extension). With no `pre/` folder, the tool
   `"box_formats": {"<model>": "norm1000"}` (`[x0, y0, x1, y1]`) or `"gemini"` (`[ymin, xmin, ymax, xmax]`).
 - Inside the tool, **Import ▾ → From a file…** also reads PAGE XML (TableRegion > TableCell) and CSV / TSV, one
   table at a time, and shows the changes before taking them.
+
+## Source text (input, optional)
+
+`text/<table_id>.txt` or `text/<table_id>.json` holds text that helps to read the image, for example the
+transcription that the source dataset has of the page. It is shown in the **Source text** panel under the table
+(click the bar to open it; **?** says where each tab comes from). Find a word, double-click a line or a table cell
+to put its text in the selected cell, or select text and click **→ Cell**. Nothing from it goes into the table by
+itself. A `.json` file (`"schema": "haikido-source-text/1"`) has one tab per part:
+
+```json
+{"schema": "haikido-source-text/1", "table_id": "<table_id>", "note": "shown on every tab",
+ "parts": [
+  {"id": "crop", "title": "In this crop", "kind": "lines", "about": "where this text comes from (shown by ?)",
+   "lines": [{"text": "...", "polygon": [[10, 8], [400, 8], [400, 40], [10, 40]], "in": true}]},
+  {"id": "page", "title": "Whole page", "kind": "blocks",
+   "blocks": [{"t": "h", "lines": ["..."]}, {"t": "p", "lines": ["..."]},
+              {"t": "table", "in_original": 0.94, "rows": [[{"text": "...", "colspan": 2, "kind": "header"}]]}]},
+  {"id": "plain", "title": "Text", "kind": "text", "text": "..."}]}
+```
+
+`polygon` is in pixels of the table image (optional; hover the line to see it on the image); `in` shows the line in
+bold; `in_original` (0 to 1, optional) is the share of the table's text found in another source, and under 0.5 the
+table is shown in orange as a model's reading.
 
 ## Output
 

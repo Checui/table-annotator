@@ -56,6 +56,13 @@ How to do things quickly in the tool.
 - Too narrow or too wide? Drag the left border of the comparison (kept in this browser); double-click it for half
   and half.
 
+## Source text (bar under the table)
+- When the bar says there is text for the table, open it: it is the dataset's transcription, a help for reading
+  hard words, not ground truth. Type what the image shows.
+- **In this crop**: hover a line to see where it is on the image. Double-click a line (or a cell of a table in
+  another tab) to put it in the selected cell; or select a few words and click **→ Cell**. Ctrl+Z undoes.
+- **Find in the text…**: type a word you can read in the image to find the right table on a long page.
+
 ## Cell boxes (box mode, Ctrl+E)
 - In box mode a cell that still needs its box has a blue corner at the bottom right. Ctrl+E keeps the zoom and the
   place on the image, both ways.

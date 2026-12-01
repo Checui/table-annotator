@@ -363,7 +363,20 @@
         url = await this.imageUrl(tid, img);
       }
       return { task: t, pre, annotation: annotator ? await this.readAnn(annotator, tid) : null,
-        image_url: url, image_file: t.image, image_sha256: hash, image_size: size };
+        image_url: url, image_file: t.image, image_sha256: hash, image_size: size,
+        source_text: await this.sourceText(tid) };
+    }
+
+    async sourceText(tid) {  // as annotate.py's source_text: text/<table id>.json or .txt, or null
+      for (const ext of ['.json', '.txt']) {
+        const path = `text/${tid}${ext}`;
+        const raw = await readText(this.store, path).catch(() => null);
+        if (raw === null) continue;
+        if (ext === '.txt') return { file: path, parts: [{ id: 'text', title: 'Text', kind: 'text', text: raw }] };
+        try { return Object.assign(JSON.parse(raw), { file: path }); }
+        catch (e) { return { error: `${tid}${ext} is not valid JSON (${e.message})`, parts: [] }; }
+      }
+      return null;
     }
 
     save(annotator, tid, ann) {  // one save at a time, as annotate.py's lock

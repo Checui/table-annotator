@@ -914,6 +914,7 @@ async function openTask(tid) {
   renderPalette();
   setImportNotes(notes);
   loadImage();
+  stOpenTask();
   renderGrid();
   $('#marks-on').checked = true;
   setBoxMode(LS.get('boxmode', false));
@@ -1302,6 +1303,7 @@ document.addEventListener('keydown', e => {
   if (k === 'Escape' && !$('#g-opts').hidden) { e.preventDefault(); gridOpts(false); return; }
   if (k === 'Escape' && !$('#ctxmenu').hidden) { e.preventDefault(); hideMenu(); return; }  // the menu first, not the grid
   if (document.activeElement && document.activeElement.closest('#sym-pop, #help')) return;  // typing in the Symbols or help search
+  if (stOwnsKey(e)) return;  // the Source text panel: its search box, Ctrl+C of text selected in it
   if (BX.assign !== null && k === 'Escape') { e.preventDefault(); endAssign(); return; }
   if (BX.poly && (k === 'Escape' || k === 'Enter' || k === 'Backspace')) {
     e.preventDefault();
@@ -6186,6 +6188,298 @@ window.addEventListener('hashchange', () => {
   if (id && id !== S.tid && S.tasks.some(t => t.table_id === id)) openTask(id);
   else if (!id && S.view === 'edit') showHome();
 });
+
+// ------------------------------------------------------------------------------------------
+// Source text panel: text of the dataset that helps to read the image (text/<table id>.json or .txt in the batch,
+// or a file the annotator imports for this table). Shown under the table; never put in the table by itself.
+// Parts (schema haikido-source-text/1): kind "lines" (text, optional polygon in image pixels, in, gap, partial),
+// "blocks" (h / p with lines and label, table with rows of {text, colspan, rowspan, kind}), "text" (plain).
+
+const ST = { tab: null, find: '', hits: 0, cur: -1, sel: null, imported: null, importedFor: null, hover: null };
+function stDoc() { return ST.imported && ST.importedFor === S.tid ? ST.imported : (S.detail && S.detail.source_text) || null; }
+function stParts() { const d = stDoc(); return d && Array.isArray(d.parts) ? d.parts.filter(p => p && p.kind) : []; }
+function stOpenFlag() { return LS.get('st.open', false); }
+function stFold(s) {  // lower case, no accents, long s = s; map[k] = index in s of folded character k
+  let f = ''; const map = [];
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i] === 'ſ' ? 's' : s[i].normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+    for (const x of c) { f += x; map.push(i); }
+  }
+  map.push(s.length);
+  return { f, map };
+}
+let ST_N = 0;  // marks numbered while rendering
+function stHl(text) {  // escaped text with the search hits marked
+  text = String(text == null ? '' : text);
+  const q = stFold(ST.find.trim()).f;
+  if (!q) return esc(text);
+  const { f, map } = stFold(text);
+  let out = '', last = 0, k = f.indexOf(q);
+  while (k >= 0) {
+    const a = map[k], b = map[k + q.length - 1] + 1;
+    out += esc(text.slice(last, a)) + `<mark class="st-m" data-h="${ST_N++}">${esc(text.slice(a, b))}</mark>`;
+    last = b; k = f.indexOf(q, k + q.length);
+  }
+  return out + esc(text.slice(last));
+}
+function stCount(part) {  // search hits in one part
+  const q = stFold(ST.find.trim()).f;
+  if (!q) return 0;
+  const n = s => { const f = stFold(String(s || '')).f; let c = 0, k = f.indexOf(q); while (k >= 0) { c++; k = f.indexOf(q, k + q.length); } return c; };
+  if (part.kind === 'lines') return (part.lines || []).reduce((a, l) => a + n(l.text), 0);
+  if (part.kind === 'blocks') return (part.blocks || []).reduce((a, b) => a + (b.t === 'table'
+    ? (b.rows || []).reduce((x, r) => x + r.reduce((y, c) => y + n(c.text), 0), 0) : (b.lines || []).reduce((x, l) => x + n(l), 0)), 0);
+  return n(part.text);
+}
+function stSummary(parts) {
+  const crop = parts.find(p => p.id === 'crop');
+  const bits = [];
+  if (crop) bits.push(`${(crop.lines || []).length} line${(crop.lines || []).length === 1 ? '' : 's'} in this crop`);
+  const rest = parts.filter(p => p !== crop).map(p => p.title || p.id);
+  // lower case, but keep words written in capitals (dataset names such as XYZ page)
+  if (rest.length) bits.push(rest.map(t => String(t).split(' ').map(w => /^[A-Z0-9]{2,}$/.test(w) ? w : w.toLowerCase()).join(' ')).join(', '));
+  return bits.join(' + ');
+}
+/* Draw (or redraw) the whole panel for the current table. */
+function stRender(keepScroll) {
+  const box = $('#srctext'), parts = stParts(), doc = stDoc(), open = stOpenFlag();
+  if (!box) return;
+  box.classList.toggle('open', open); box.classList.toggle('closed', !open);
+  box.style.height = open ? clamp(LS.get('st.h', 230), 90, 2000) + 'px' : '';
+  $('#st-arrow').textContent = open ? '▾' : '▸';
+  const imp = ST.imported && ST.importedFor === S.tid;
+  $('#st-sum').textContent = !doc ? '· none for this table' : '· ' + (imp ? 'imported: ' : '') + (stSummary(parts) || 'empty');
+  $('#st-sum').title = doc && doc.file ? doc.file : '';
+  if (!parts.some(p => p.id === ST.tab)) ST.tab = (parts.find(p => p.id === LS.get('st.tab', 'crop')) || parts[0] || {}).id || null;
+  $('#st-tabs').innerHTML = parts.length > 1 ? parts.map(p => {
+    const n = p.kind === 'lines' ? (p.lines || []).length : p.kind === 'blocks' ? (p.blocks || []).filter(b => b.t === 'table').length : 0;
+    const small = p.kind === 'lines' ? `<small>${n}</small>` : p.kind === 'blocks' && n ? `<small>${n} table${n > 1 ? 's' : ''}</small>` : '';
+    const hits = ST.find.trim() ? stCount(p) : 0;
+    return `<button data-st="${escAttr(p.id)}" class="${p.id === ST.tab ? 'on' : ''}" title="${escAttr(p.source || '')}">${esc(p.title || p.id)}${small}${hits ? `<span class="st-hits">${hits}</span>` : ''}</button>`;
+  }).join('') : '';
+  $('#st-tabs').hidden = parts.length <= 1;
+  if (!open) { stOverlay(); return; }
+  const body = $('#st-body'), top = body.scrollTop;
+  const part = parts.find(p => p.id === ST.tab);
+  ST_N = 0;
+  let h = '';
+  if (doc && doc.error) h += `<p class="st-err">${esc(doc.error)}</p>`;
+  if (!part) h += doc ? '' : `<p class="st-note">No source text for this table. <b>Import text…</b> shows a text file here (only shown, never saved).</p>`;
+  else {
+    const note = [part.note, doc.note].filter(Boolean).join(' ');
+    h += `<p class="st-note">${part.source ? `<b>${esc(part.source)}.</b> ` : ''}${esc(note)}</p>`;
+    if (part.kind === 'lines') {
+      h += (part.lines || []).map((l, i) => {
+        const pos = Array.isArray(l.polygon) && l.polygon.length > 2;
+        const cls = ['st-line', pos ? 'pos' : '', l.in ? 'in' : '', l.gap ? 'gap' : '', ST.sel && ST.sel.part === part.id && ST.sel.i === i ? 'sel' : ''].filter(Boolean).join(' ');
+        return `<div class="${cls}" data-i="${i}">${stHl(l.text)}${l.partial ? '<span class="st-partial" title="This zone of the original annotation is bigger than the crop: only part of its text is in the image">zone bigger than the crop</span>' : ''}</div>`;
+      }).join('');
+    } else if (part.kind === 'blocks') {
+      let nt = 0;
+      h += (part.blocks || []).map((b, bi) => {
+        if (b.t === 'table') {
+          nt++;
+          const rows = b.rows || [], ncol = Math.max(0, ...rows.map(r => r.reduce((a, c) => a + (+c.colspan || 1), 0)));
+          const io = typeof b.in_original === 'number' ? b.in_original : null;
+          const info = `Table ${nt} · ${rows.length} row${rows.length === 1 ? '' : 's'} × ${ncol} column${ncol === 1 ? '' : 's'}` +
+            (io === null ? '' : io >= 0.5 ? ` · ${Math.round(io * 100)} % of its text is in the original annotation` : ` · only ${Math.round(io * 100)} % of its text is in the original annotation: a model's reading`);
+          return `<div class="st-tabinfo${io !== null && io < 0.5 ? ' low' : ''}">${esc(info)}</div><table class="st-tab">` + rows.map((r, ri) => '<tr>' + r.map((c, ci) =>
+            `<td data-b="${bi}" data-r="${ri}" data-c="${ci}"${+c.colspan > 1 ? ` colspan="${+c.colspan}"` : ''}${+c.rowspan > 1 ? ` rowspan="${+c.rowspan}"` : ''}${c.kind === 'header' ? ' class="hd"' : ''}>${stHl(c.text)}</td>`).join('') + '</tr>').join('') + '</table>';
+        }
+        const lbl = b.label ? `<span class="lbl">${esc(b.label)}</span>` : '';
+        return `<div class="st-block${b.t === 'h' ? ' h' : ''}">${lbl}${(b.lines || []).map(stHl).join('\n')}</div>`;
+      }).join('');
+    } else {
+      h += String(part.text || '').split(/\r?\n/).map((l, i) => `<div class="st-line" data-i="${i}">${stHl(l) || '&nbsp;'}</div>`).join('');
+    }
+  }
+  body.innerHTML = h;
+  ST.hits = ST_N;
+  if (ST.cur >= ST.hits) ST.cur = ST.hits - 1;
+  $('#st-count').textContent = ST.find.trim() ? (ST.hits ? `${ST.cur >= 0 ? ST.cur + 1 : 0} / ${ST.hits}` : 'not here') : '';
+  if (ST.cur >= 0) { const m = $(`mark[data-h="${ST.cur}"]`, body); if (m) m.classList.add('cur'); }
+  body.scrollTop = keepScroll ? top : 0;
+  stOverlay();
+}
+/* The line under the mouse (or the clicked one) on the image. */
+function stOverlay() {
+  const svg = $('#overlay');
+  let g = $('g.st-ov', svg);
+  const part = stParts().find(p => p.id === ST.tab);
+  const shown = [];
+  if (stOpenFlag() && part && part.kind === 'lines') {
+    if (ST.sel && ST.sel.part === part.id) shown.push([ST.sel.i, 'sl sel']);
+    if (ST.hover !== null && !(ST.sel && ST.sel.part === part.id && ST.sel.i === ST.hover)) shown.push([ST.hover, 'sl']);
+  }
+  const polys = shown.map(([i, cls]) => [part.lines[i] && part.lines[i].polygon, cls]).filter(([p]) => Array.isArray(p) && p.length > 2);
+  if (!polys.length) { if (g) g.remove(); return; }
+  if (!g) { g = svgEl('g', {}, 'st-ov'); svg.appendChild(g); }
+  g.innerHTML = polys.map(([p, cls]) => `<polygon class="${cls}" points="${p.map(q => q.join(',')).join(' ')}"/>`).join('');
+}
+function stShowOnImage(poly) {  // scroll the image so that the line is in view
+  if (!IV.w || !Array.isArray(poly) || poly.length < 3) return;
+  const xs = poly.map(p => p[0]), ys = poly.map(p => p[1]);
+  const v = $('#imgview'), W = v.clientWidth, H = v.clientHeight;
+  const x0 = Math.min(...xs) * IV.scale + IV.tx, x1 = Math.max(...xs) * IV.scale + IV.tx;
+  const y0 = Math.min(...ys) * IV.scale + IV.ty, y1 = Math.max(...ys) * IV.scale + IV.ty;
+  let dx = 0, dy = 0;
+  if (x0 < 0 || x1 > W) dx = x1 - x0 > W ? 20 - x0 : (W - (x0 + x1)) / 2;
+  if (y0 < 0 || y1 > H) dy = (H - (y0 + y1)) / 2;
+  if (dx || dy) { IV.tx += dx; IV.ty += dy; imgApply(); }
+}
+/* Put text in the table: at the cursor while typing in a cell, else as the text of the selected cell (one undo step). */
+function stPut(text) {
+  text = String(text || '').replace(/\s*\n\s*/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!text || !S.model) return;
+  if (S.editing !== null) {
+    const inp = $('#cell-input'), a = inp.selectionStart, b = inp.selectionEnd;
+    inp.setRangeText(text, a, b, 'end'); fitInput(); inp.focus(); return;
+  }
+  const i = activeIndex(), c = S.model.cells[i];
+  if (!c) return;
+  if (apply('text', () => setCellText(i, text))) toast(`Put in ${colName(c.c)}${c.r + 1}. Ctrl+Z undoes it.`);
+  $('#gridwrap').focus({ preventScroll: true });
+}
+function stSelectedText() {
+  const s = window.getSelection && window.getSelection();
+  if (!s || s.isCollapsed || !s.rangeCount) return '';
+  const r = s.getRangeAt(0);
+  return $('#st-body').contains(r.commonAncestorContainer) ? s.toString() : '';
+}
+function stLineText(el) {  // text of a line or table cell element, without the "zone bigger" tag
+  const part = stParts().find(p => p.id === ST.tab);
+  if (!part) return '';
+  if (el.matches('td[data-b]')) { const b = part.blocks[+el.dataset.b]; return b.rows[+el.dataset.r][+el.dataset.c].text; }
+  if (part.kind === 'lines') return (part.lines[+el.dataset.i] || {}).text || '';
+  if (part.kind === 'text') return String(part.text || '').split(/\r?\n/)[+el.dataset.i] || '';
+  return el.textContent;
+}
+function stToggle(open) {
+  LS.set('st.open', open === undefined ? !stOpenFlag() : !!open);
+  stRender();
+  $('#gridwrap').focus({ preventScroll: true });
+}
+function stNext(step) {
+  if (!ST.hits) {  // nothing in this part: go to the first part that has the word
+    const p = stParts().find(x => x.id !== ST.tab && stCount(x));
+    if (p) { ST.tab = p.id; ST.cur = 0; stRender(); }
+  } else { ST.cur = ((ST.cur + step) % ST.hits + ST.hits) % ST.hits; stRender(true); }
+  const m = $(`#st-body mark[data-h="${ST.cur}"]`);
+  if (m) m.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}
+/* "?": where each tab comes from (the parts' "about", else what the panel is). */
+const ST_ABOUT_DEFAULT = 'Text that the batch has for this table, to help reading the image (for example the transcription '
+  + 'that the source dataset has of the page). It is not ground truth and it is never put in the table by itself: type what '
+  + 'the image shows. Double-click a line or a table cell (or select words and click → Cell) to put it in the selected cell.';
+function stAbout(show) {
+  const box = $('#st-about'), btn = $('#st-help');
+  if (show === undefined) show = box.hidden;
+  box.hidden = !show; btn.classList.toggle('on', show);
+  if (!show) return;
+  const doc = stDoc(), parts = stParts();
+  let h = '';
+  if (doc && doc.about) h += `<p>${esc(doc.about)}</p>`;
+  for (const p of parts) if (p.about) h += `<h4>${esc(p.title || p.id)}</h4><p>${esc(p.about)}</p>`;
+  if (!h) h = `<h4>Source text</h4><p>${esc(ST_ABOUT_DEFAULT)}</p>`;
+  else h += `<p class="muted">${esc(doc && doc.note ? doc.note : 'Help for reading, not ground truth: type what the image shows.')}</p>`;
+  if (!doc) h += '<p class="muted">There is no source text for this table. Import text… shows a file here (not saved).</p>';
+  box.innerHTML = h;
+}
+$('#st-help').addEventListener('click', e => { e.stopPropagation(); stAbout(); });
+document.addEventListener('pointerdown', e => { const b = $('#st-about'); if (b && !b.hidden && !(e.target.closest && e.target.closest('#st-about, #st-help'))) stAbout(false); }, true);
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#st-about').hidden) { e.preventDefault(); e.stopPropagation(); stAbout(false); } }, true);
+/* Called when a table is opened. */
+function stOpenTask() {
+  stAbout(false);
+  ST.sel = null; ST.hover = null; ST.cur = -1;
+  if (ST.importedFor !== S.tid) { ST.imported = null; ST.importedFor = null; }
+  stRender();
+}
+
+$('#st-toggle').addEventListener('click', () => stToggle());
+$('#st-sum').addEventListener('click', () => stToggle());
+$('#st-tabs').addEventListener('click', e => {
+  const b = e.target.closest('button[data-st]'); if (!b) return;
+  ST.tab = b.dataset.st; LS.set('st.tab', ST.tab); ST.cur = -1; ST.hover = null;
+  stRender();
+  if (ST.find.trim() && ST.hits) stNext(1);
+});
+$('#st-find').addEventListener('input', e => { ST.find = e.target.value; ST.cur = -1; stRender(true); if (ST.hits) stNext(1); });
+$('#st-find').addEventListener('keydown', e => {
+  e.stopPropagation();  // typing here never reaches the table
+  if (e.key === 'Enter') { e.preventDefault(); stNext(e.shiftKey ? -1 : 1); }
+  else if (e.key === 'Escape') { e.preventDefault(); if (e.target.value) { e.target.value = ''; ST.find = ''; stRender(true); } else $('#gridwrap').focus(); }
+});
+$('#st-put').addEventListener('mousedown', e => e.preventDefault());  // keep the cell being typed in, and the selection
+$('#st-put').addEventListener('click', () => {
+  const t = stSelectedText() || (ST.sel ? stLineText($(`#st-body .st-line[data-i="${ST.sel.i}"]`) || document.body) : '');
+  if (!t) return toast('First select some text in the panel, or click a line.');
+  stPut(t);
+});
+$('#st-body').addEventListener('mouseover', e => {
+  const l = e.target.closest('.st-line.pos');
+  const i = l ? +l.dataset.i : null;
+  if (i !== ST.hover) { ST.hover = i; stOverlay(); }
+});
+$('#st-body').addEventListener('mouseleave', () => { if (ST.hover !== null) { ST.hover = null; stOverlay(); } });
+$('#st-body').addEventListener('click', e => {
+  const l = e.target.closest('.st-line[data-i]');
+  if (!l || stSelectedText()) return;
+  const i = +l.dataset.i, same = ST.sel && ST.sel.part === ST.tab && ST.sel.i === i;
+  ST.sel = same ? null : { part: ST.tab, i };
+  $$('#st-body .st-line.sel').forEach(x => x.classList.remove('sel'));
+  if (!same) l.classList.add('sel');
+  stOverlay();
+  const part = stParts().find(p => p.id === ST.tab);
+  if (!same && part && part.kind === 'lines' && part.lines[i]) stShowOnImage(part.lines[i].polygon);
+});
+$('#st-body').addEventListener('dblclick', e => {
+  const el = e.target.closest('.st-line[data-i], td[data-b]');
+  if (!el) return;
+  e.preventDefault();
+  if (window.getSelection) window.getSelection().removeAllRanges();
+  stPut(stLineText(el));
+});
+$('#st-import').addEventListener('click', () => { const f = $('#st-file'); f.value = ''; f.click(); });
+$('#st-file').addEventListener('change', async e => {
+  const file = e.target.files && e.target.files[0];
+  if (!file || !S.tid) return;
+  const raw = (await file.text()).replace(/^﻿/, '');
+  let doc = null;
+  if (/\.json$/i.test(file.name)) {
+    try { const j = JSON.parse(raw); if (j && Array.isArray(j.parts)) doc = j; } catch (err) { /* shown as text */ }
+  }
+  if (!doc) doc = { parts: [{ id: 'file', title: file.name, kind: 'text', text: raw, note: 'Imported for this table: only shown here, not saved.' }] };
+  doc.file = file.name;
+  ST.imported = doc; ST.importedFor = S.tid; ST.tab = null; ST.sel = null;
+  LS.set('st.open', true);
+  stRender();
+  toast(`Showing ${file.name} under the table (not saved).`);
+});
+(() => {  // drag the top edge to make the panel taller or lower
+  const grip = $('#st-grip');
+  grip.addEventListener('mousedown', e => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const box = $('#srctext'), h0 = box.getBoundingClientRect().height, y0 = e.clientY;
+    const max = Math.max(120, $('#gridpane').getBoundingClientRect().height - 110);
+    grip.classList.add('drag');
+    const move = ev => { const h = clamp(h0 - (ev.clientY - y0), 90, max); box.style.height = h + 'px'; };
+    const up = () => {
+      grip.classList.remove('drag');
+      window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up);
+      LS.set('st.h', Math.round(box.getBoundingClientRect().height));
+    };
+    window.addEventListener('mousemove', move); window.addEventListener('mouseup', up);
+  });
+  grip.addEventListener('dblclick', () => { LS.set('st.h', 230); stRender(true); });
+})();
+/* Keys that belong to the panel: typing in its search box, and copying text selected in it. */
+function stOwnsKey(e) {
+  const a = document.activeElement;
+  if (a && a.tagName === 'BUTTON' && a.closest('#srctext') && (e.key === 'Enter' || e.key === ' ')) return true;
+  return (e.ctrlKey || e.metaKey) && !e.altKey && (e.key === 'c' || e.key === 'C') && !!stSelectedText();
+}
 
 // ------------------------------------------------------------------------------------------
 // Start
