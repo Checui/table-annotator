@@ -250,9 +250,6 @@ table.list .num { text-align: right; font-variant-numeric: tabular-nums; }
 #rp-msg { min-height: 1.3em; margin: 8px 0 0; }
 #g-deltool.on { background: #fee2e2; border-color: #f87171; color: #b91c1c; }
 #overlay .gl.del { stroke: #dc2626 !important; stroke-dasharray: 7 4; stroke-width: 3.5px !important; opacity: 1; }
-#g-par-lbl { display: flex; align-items: center; gap: 3px; font-size: 12.5px; color: var(--muted); white-space: nowrap; }
-#g-par { padding: 1px 2px; border: 1px solid #bae6fd; border-radius: 5px; background: #fff; font-size: 12.5px; }
-#g-par-lbl:has(option[value='']:not(:checked)) { color: #0369a1; }
 #g-how .g-side { display: flex; align-items: center; gap: 3px; font-size: 12.5px; color: var(--muted); white-space: nowrap; }
 #g-how select { padding: 1px 2px; border: 1px solid #bae6fd; border-radius: 5px; background: #fff; font-size: 12.5px; }
 #bx-gridbar { flex-wrap: wrap !important; row-gap: 5px; }

@@ -98,9 +98,9 @@ How to do things quickly in the tool.
   nearest column line; the lines that would move are dashed). To place it exactly: click it, then the arrow keys.
 - Your own keys for the actions: **⌨** (top right, next to **?**). Copy, paste, undo and moving in the table stay as
   they are.
-- Page tilted: tilt the top border (drag its round end), then **Options ▾**, **Moved lines parallel to** top · left
-  border: each line you drag takes the tilt of that border (rows: top or bottom, columns: left or right). "—" leaves
-  the tilt of each line as it is.
+- Page tilted: tilt the top border (drag its round end), then right-click a row line, **Make this row line parallel
+  to the top border**, or to **the row line above** / **below** when the tilt changes down the page. Column lines:
+  right-click, parallel to the line on the left / right or to the left / right border.
 - Fix single boxes by dragging their edges: a border shared with the next box moves for both (hold **Alt** to
   move one box alone).
 - A box on the wrong cell: select that cell, **Move to cell…**, then type the right cell (e.g. E5) or click it in

@@ -1954,8 +1954,7 @@ $('#g-keep').addEventListener('change', () => { if (BX.grid && !BX.gridFresh && 
 $('#g-moveall').checked = !!LS.get('gmoveall', false);
 $('#g-side-h').value = LS.get('gsideh', 'end') === 'start' ? 'start' : 'end';
 $('#g-side-v').value = LS.get('gsidev', 'end') === 'start' ? 'start' : 'end';
-$('#g-par').value = ['start', 'end'].includes(LS.get('gpar', '')) ? LS.get('gpar', '') : '';
-for (const [id, key] of [['#g-moveall', 'gmoveall'], ['#g-side-h', 'gsideh'], ['#g-side-v', 'gsidev'], ['#g-par', 'gpar']]) {
+for (const [id, key] of [['#g-moveall', 'gmoveall'], ['#g-side-h', 'gsideh'], ['#g-side-v', 'gsidev']]) {
   const el = $(id);
   el.addEventListener('change', () => { LS.set(key, el.type === 'checkbox' ? el.checked : el.value); gridOptsMark(); });
   el.addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); gridOpts(false); } e.stopPropagation(); });  // arrows and Enter here are not table keys
@@ -1972,7 +1971,7 @@ function gridOpts(open) {
   if (!open) $('#gridwrap').focus({ preventScroll: true });
 }
 function gridOptsMark() {
-  const on = $('#g-moveall').checked || $('#g-side-h').value === 'start' || $('#g-side-v').value === 'start' || !!$('#g-par').value || $('#g-keep').checked;
+  const on = $('#g-moveall').checked || $('#g-side-h').value === 'start' || $('#g-side-v').value === 'start' || $('#g-keep').checked;
   $('#g-optbtn').classList.toggle('on', on);
   gridKeepNote();
 }
@@ -3443,8 +3442,10 @@ function gridAddAtSide(g, ax, start) {
   L.splice(start ? 1 : n, 0, [0, 1].map(k => (edge[k] + inner[k]) / 2));
   return false;
 }
-/* Right-click inside the grid: add a row or column line there (the other lines stay), or remove the line. When
-   the grid has the size of the table, the table gets the new row or column too (empty), so the boxes follow. */
+/* Right-click inside the grid: add a row or column line there (the other lines stay); on a line: give it the tilt
+   of the line next to it or of a border (a row line: the line above or below, the top or bottom border; a column
+   line: the line on the left or right, the left or right border), or remove it. When the grid has the size of the table, the table gets the new row or column too (empty), so the
+   boxes follow. */
 function gridLineMenu(x, y, p) {
   BX.gridMenuPt = p;
   const same = !gridSizeDiffers(), h = gridHit(p), items = [
@@ -3454,7 +3455,16 @@ function gridLineMenu(x, y, p) {
   if (h) {
     const last = BX.grid[h.ax].length - 1, row = h.ax === 'h';
     const what = h.i === 0 ? `the ${row ? 'top' : 'left'} border` : h.i === last ? `the ${row ? 'bottom' : 'right'} border` : `this ${row ? 'row' : 'column'} line`;
-    if (last > 1) items.push(null, [`gline:del:${h.ax}:${h.i}`, `Remove ${what}${gridDelWhat(h.ax, h.i)}`, '']);
+    items.push(null);
+    const near = [[h.i - 1, row ? 'the row line above' : 'the column line on the left'], [h.i + 1, row ? 'the row line below' : 'the column line on the right']];
+    const ends = [[0, `the ${row ? 'top' : 'left'} border`], [last, `the ${row ? 'bottom' : 'right'} border`]], seen = new Set([h.i]);
+    for (const [j, name] of [...near, ...ends]) {  // the neighbours first; a neighbour that is a border is named so
+      if (j < 0 || j > last || seen.has(j)) continue;
+      seen.add(j);
+      const label = j === 0 || j === last ? ends[j === 0 ? 0 : 1][1] : name;
+      items.push([`gline:par:${h.ax}:${h.i}:${j}`, `Make ${what} parallel to ${label}`, '']);
+    }
+    if (last > 1) items.push([`gline:del:${h.ax}:${h.i}`, `Remove ${what}${gridDelWhat(h.ax, h.i)}`, '']);
   }
   const cells = gridCellItems(p, h);
   if (cells.length) items.push(null, ...cells);
@@ -3462,9 +3472,31 @@ function gridLineMenu(x, y, p) {
 }
 function gridLineOp(op) {
   if (!BX.grid || BX.gridFresh) return;
-  const [, what, ax, i] = op.split(':');
+  const [, what, ax, i, j] = op.split(':');
   if (what === 'del') return gridLineDel(ax, +i);
+  if (what === 'par') return gridLinePar(ax, +i, +j);
   if (what === 'add' && BX.gridMenuPt) return gridLineAdd(ax, BX.gridMenuPt);
+}
+/* Line i takes the tilt of line j (right-click on the line: the line above / below or on the left / right, or a
+   border), turned around its middle; when its ends would then cross the line next to it, it moves just enough to
+   stay between its neighbours. */
+function gridLinePar(ax, i, j) {
+  const g = BX.grid, L = g[ax], B = L[j], row = ax === 'h';
+  if (!L[i] || !B || i === j) return;
+  const ends = visEnds(g, ax, i), am = (gAlong(ax, ends[0]) + gAlong(ax, ends[1])) / 2, sl = (B[1] - B[0]) / gLen(ax);
+  const p0 = gAt(ax, L[i], am) - sl * am, line = [p0, p0 + sl * gLen(ax)];
+  if (Math.abs((L[i][1] - L[i][0]) - (line[1] - line[0])) < 1e-6) return toast('It is parallel to that line already.');
+  let lo = -Infinity, hi = Infinity;
+  for (const E of ends) {
+    const a = gAlong(ax, E), cur = gAt(ax, line, a), [mn, mx] = gLimits(g, ax, i, a);
+    lo = Math.max(lo, mn - cur); hi = Math.min(hi, mx - cur);
+  }
+  if (lo > hi) return toast(`This ${row ? 'row' : 'column'} line cannot take that tilt: it would cross the line next to it.`);
+  const d = clamp(0, lo, hi);
+  gridPush();
+  L[i] = [line[0] + d, line[1] + d];
+  BX.gSel = { ax, i };  // selected: the arrow keys move it on, still with this tilt
+  drawGrid(); gridLive(); renderBoxbar();
 }
 function gridLineAdd(ax, p) {
   const g = BX.grid, L = g[ax], a = gAlong(ax, p), pos = gPos(ax, p);
@@ -3967,7 +3999,7 @@ function gridLineName(ax, i) {
 function gridLineHint(h) {
   if (h.end !== null) return 'Round end: drag it to tilt the line (the other end stays) · at a corner, the direction of the drag picks the border';
   const row = h.ax === 'h', border = h.i === 0 || h.i === BX.grid[h.ax].length - 1;
-  return `${gridLineName(h.ax, h.i)}: drag ${row ? 'up or down' : 'left or right'} to move it${border ? ' (the inner lines follow; Alt+drag: the border alone)' : ''} · click it, then ${row ? '↑ ↓' : '← →'}: a little at a time (Shift: more)${border ? '' : gridFit() ? ' · right-click: remove it, or merge the two cells across it there' : ' · right-click: remove it'}`;
+  return `${gridLineName(h.ax, h.i)}: drag ${row ? 'up or down' : 'left or right'} to move it${border ? ' (the inner lines follow; Alt+drag: the border alone)' : ''} · click it, then ${row ? '↑ ↓' : '← →'}: a little at a time (Shift: more)${border ? ' · right-click: make it parallel to another line' : gridFit() ? ' · right-click: parallel to the next line or a border, remove it, or merge the two cells across it there' : ' · right-click: parallel to the next line or a border, or remove it'}`;
 }
 /* Is p inside the outline of the grid? Which line of axis ax is nearest to p? */
 function gridInside(p) {
@@ -3998,20 +4030,15 @@ function gridNudge(dir, big) {
   const { ax, i } = BX.gSel, g = BX.grid, L = g[ax];
   if (!L || !L[i]) return gridSelLine(null);
   const want = dir * (big ? 10 : 1) / IV.scale;  // screen pixels
-  const ends = visEnds(g, ax, i), par = gridParallel(g, ax, i);
-  let line = L[i];
-  if (par) {  // "moved lines parallel to": it takes the tilt of that border, around its middle
-    const am = (gAlong(ax, ends[0]) + gAlong(ax, ends[1])) / 2, sl = (par[1] - par[0]) / gLen(ax), p0 = gAt(ax, line, am) - sl * am;
-    line = [p0, p0 + sl * gLen(ax)];
-  }
+  const ends = visEnds(g, ax, i), line = L[i];
   let lo = -Infinity, hi = Infinity;
   for (const E of ends) {
     const a = gAlong(ax, E), cur = gAt(ax, line, a), [mn, mx] = gLimits(g, ax, i, a);
     lo = Math.max(lo, mn - cur); hi = Math.min(hi, mx - cur);
   }
   if (lo > hi) return;
-  const d = line === L[i] ? clamp(want, Math.min(0, lo), Math.max(0, hi)) : clamp(want, lo, hi);
-  if (!d && line === L[i]) return;
+  const d = clamp(want, Math.min(0, lo), Math.max(0, hi));
+  if (!d) return;
   const key = ax + i, now = Date.now();  // arrow presses on one line, one after the other: one undo step
   if (!(BX.nudged && BX.nudged.k === key && now - BX.nudged.t < 1500 && gridTopIsStep())) gridPush();
   BX.nudged = { k: key, t: now };
@@ -4067,18 +4094,7 @@ function gridDrag(d, p) {
   const scale = (i === 0 || i === last) && last > 1 && !d.alone;
   const lim = a => !scale ? gLimits(o, ax, i, a)
     : i === 0 ? [0, gAt(ax, o[ax][last], a) - 2 * last] : [gAt(ax, o[ax][0], a) + 2 * last, gSpan(ax)];
-  const par = gridParallel(o, ax, i);
-  if (end === null && par) {  // move the whole line, with the tilt of the border chosen in the bar
-    const a0 = gAlong(ax, d.start), s = (par[1] - par[0]) / gLen(ax);
-    let lo = -Infinity, hi = Infinity;  // its position at a0, so that both of its ends stay between the neighbours
-    for (const E of ends) {
-      const a = gAlong(ax, E), [mn, mx] = lim(a);
-      lo = Math.max(lo, mn - s * (a - a0)); hi = Math.min(hi, mx - s * (a - a0));
-    }
-    if (lo > hi) return;
-    const pos = clamp(gAt(ax, line, a0) + delta, lo, hi), p0 = pos - s * a0;
-    g[ax][i] = [p0, p0 + s * gLen(ax)];
-  } else if (end === null) {  // move the whole line
+  if (end === null) {  // move the whole line
     let lo = -Infinity, hi = Infinity;
     for (const E of ends) {
       const a = gAlong(ax, E), cur = gAt(ax, line, a), [mn, mx] = lim(a);
@@ -4095,12 +4111,6 @@ function gridDrag(d, p) {
   }
   if (scale) scaleInner(g, o, ax);
   drawGrid();
-}
-/* The border whose tilt a moved line takes ("moved lines parallel to" in the grid bar): the top / left one or the
-   bottom / right one; none when that is off, or for that border itself. */
-function gridParallel(g, ax, i) {
-  const v = $('#g-par').value, L = g[ax], j = v === 'start' ? 0 : v === 'end' ? L.length - 1 : -1;
-  return j < 0 || j === i ? null : L[j];
 }
 /* Inner lines of axis ax placed between the (new) outer lines of g as they were between the outer lines of o:
    each keeps its share of the width (or height), so the spacing of the model's grid is kept. */
@@ -6014,8 +6024,8 @@ function helpSections() {
     ['tint and dotted lines in the grid', 'A merged cell of the table', 'The parts of the lines inside a merged cell are dotted: no border there in the table. The hint under the image names the merged cell under the pointer. Shown while the grid has the size of the table.'],
     ['right-click in the grid: merge or split', 'Merge two cells across a line, split a merged cell, or merge a cell with the one above, below, left or right', 'On a line between two cells: Merge across this line (only there; Remove this line joins the whole rows). On a dotted part or inside a merged cell: Split, the text stays in the first part. The boxes follow the lines; {Ctrl+Z} undoes it. Only while the grid has the size of the table.'],
     ['click a line, then ↑↓ or ←→', 'Move that line a little at a time ({Shift}: more)', 'The line stays selected (thick red) until a click on an empty spot. A line you drag is selected too, so the arrows fine-tune it. Ctrl+Z undoes a run of presses in one go.'],
-    ['moved lines parallel to (grid bar, Options ▾)', 'A line you drag by its middle takes the tilt of a border', 'Row lines that of the top or the bottom border, column lines that of the left or the right border. “—”: a line keeps its own tilt. Dragging a round end still tilts it freely. Remembered.'],
-    ['right-click on the image (grid open)', 'Add a row or column line there, or remove the line under the pointer', 'The other lines stay where they are. Outside the grid: a new border. When the grid has the size of the table, the table gets the new row or column too (empty).'],
+    ['right-click a line (grid open): parallel to another line', 'Give that line the tilt of the line next to it or of a border', 'A row line: parallel to the row line above or below, or to the top or bottom border; a column line: to the line on the left or right, or to the left or right border. It turns around its middle; if its ends would cross the next line, it moves just enough. It stays selected, so the arrow keys move it on with that tilt. {Ctrl+Z} undoes it.'],
+    ['right-click on the image (grid open)', 'Add a row or column line there, or remove the line under the pointer (or make it parallel to another line)', 'The other lines stay where they are. Outside the grid: a new border. When the grid has the size of the table, the table gets the new row or column too (empty).'],
     ['grid with fewer rows or columns than the table', 'Choose in the grid bar: keep the table, or make the table match', '[Keep the table]: the rows (columns) the grid has get their boxes from the lines, at the side chosen in "rows at" / "columns at"; the others get no box for now (Done lists them). [Make the table match…]: pick the rows (columns) of the table to delete, or to merge into the one before (their text joins it). A grid with more rows or columns: the boxes wait, and Close grid adds them to the table (empty).'],
     ['✕ Remove lines (grid bar)', 'Then click a line: it goes, the other lines stay', 'A border too: the next line becomes the border. When the grid has the size of the table, an empty row or column of the table goes with it; one with text stays (the boxes wait until the sizes match). Or click a line, then {Delete}. Esc: done.'],
     ['rows × columns (grid bar)', 'Another number of rows or columns', 'Rows are added or removed at the bottom and on the right ([Options ▾] of the grid bar: top or left instead): a new row goes outside the grid, as high as the row there; your other lines stay. With “Move all lines” (Options ▾), all the lines are spread evenly again. When the grid had the size of the table, the table gets the same rows or columns (empty) at the same side, so the boxes keep following. Otherwise the boxes wait until the sizes match; [Close grid] resizes the table at those sides, after asking.'],
