@@ -45,7 +45,10 @@ is the image's file name without its extension). With no `pre/` folder, the tool
 
 - **HTML** (`.html`, or a model's raw answer as `.txt`): the first `<table>` is read. `th` = header cell,
   `rowspan` / `colspan` = merged cells, `<br>` = space, `<sup>` / `<sub>` are kept, other tags are dropped. A cell
-  can carry its box: `data-bbox="x0 y0 x1 y1"` (or hOCR `title="bbox x0 y0 x1 y1"`).
+  can carry its box: `data-bbox="[x0, y0, x1, y1]"` (or hOCR `title="bbox x0 y0 x1 y1"`), `data-box_2d`
+  (`[ymin, xmin, ymax, xmax]` on 0–1000) or `data-bbox_2d` (`[x0, y0, x1, y1]` on 0–1000), and
+  `data-uncertain="true"` when the model was unsure (shown in yellow). `data-skip-reason` on `<table>` is shown in
+  the import note; boxes on `<tr>` and `<col>` are not used.
 - **JSON** (`.json`), the same form as the output:
 
   ```json
@@ -60,8 +63,12 @@ is the image's file name without its extension). With no `pre/` folder, the tool
   ```` ```json ```` fence, with `row_span` / `col_span` or a `box_2d` / `bbox_2d` box, or cut off (read up to its
   last whole cell). Its mistakes are fixed as for HTML: missing rows and columns counted, overlapping cells cut,
   missing cells added (shown striped).
-- Boxes are in pixels of the table image. For boxes on a 0–1000 scale, set in `batch.json`
-  `"box_formats": {"<model>": "norm1000"}` (`[x0, y0, x1, y1]`) or `"gemini"` (`[ymin, xmin, ymax, xmax]`).
+- Boxes are in pixels of the table image. A `box_2d` key or `data-box_2d` attribute is read as
+  `[ymin, xmin, ymax, xmax]` on 0–1000, a `bbox_2d` / `data-bbox_2d` as `[x0, y0, x1, y1]` on 0–1000 (the import
+  note says so). Otherwise set the unit in `batch.json`: `"box_formats": {"<model>": "norm1000"}`, `"gemini"` or
+  `"norm999"` (`[x0, y0, x1, y1]` on a 0–999 grid). Pixel boxes of a smaller copy of the image are scaled when the
+  answer gives that copy's size (`"image_size": [w, h]` in JSON, `data-image-size="[w, h]"` on `<table>`, or
+  `image_prep.sent_size` in `pre/<model>/<table_id>.meta.json`).
 - Inside the tool, **Import ▾ → From a file…** also reads PAGE XML (TableRegion > TableCell) and CSV / TSV, one
   table at a time, and shows the changes before taking them.
 
@@ -97,7 +104,11 @@ In `annotations/<your name>/`:
   `time_active_s`, `edit_counts`, `image_size`, `image_sha256`, `grid_lines`, and one line per cell: `row`, `col`,
   `rowspan`, `colspan`, `text`, `header`, `unclear`, `edited`, and the box `bbox` `[x0, y0, x1, y1]` / `polygon`
   `[[x, y], …]` in pixels with `box_by` (`model`, `grid` or `hand`).
-- `<table_id>.html`: the same table as plain `<table>` / `<tr>` / `<td>` / `<th>` with `rowspan` and `colspan`.
+- `<table_id>.html`: the same table as HTML: `<th>` for headings, `rowspan` / `colspan`, and on each cell
+  `data-bbox="[x0, y0, x1, y1]"` in pixels of the image (its size in `data-image-size` on `<table>`),
+  `data-polygon="[[x, y], …]"` for a tilted box and `data-uncertain="true"` for a cell marked Unclear;
+  `data-skip-reason` on `<table>` for a skipped table. The JSON is the full record; the HTML is made from it at
+  each save.
 - `_log.jsonl` (one line per save) and `_history/` (earlier versions).
 
 Cell text is plain text; superscript and subscript are written `<sup>…</sup>` and `<sub>…</sub>`, formulas in LaTeX

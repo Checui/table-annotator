@@ -202,7 +202,8 @@ function modelFromHTML(raw) {
       let rs = parseInt(td.getAttribute('rowspan') || '1', 10), cs = parseInt(td.getAttribute('colspan') || '1', 10);
       if (!(rs >= 1)) rs = 1; if (!(cs >= 1)) cs = 1;
       if (rs > MAX_SPAN || cs > MAX_SPAN) { clipped++; rs = Math.min(rs, MAX_SPAN); cs = Math.min(cs, MAX_SPAN); }
-      cells.push(newCell(r, c, rs, cs, normText(richTextOf(td)), { header: tag === 'th', bbox: boxAttr(td) }));
+      const poly = polygonAttr(td), unsure = /^true$/i.test((td.getAttribute('data-uncertain') || '').trim());
+      cells.push(newCell(r, c, rs, cs, normText(richTextOf(td)), { header: tag === 'th', bbox: poly ? bboxOf(poly) : boxAttr(td), polygon: poly, uncertain: unsure }));
       for (let i = r; i < r + rs; i++) { occ[i] = occ[i] || []; for (let k = c; k < c + cs; k++) occ[i][k] = true; }
       c += cs;
     }
@@ -224,14 +225,36 @@ function modelFromHTML(raw) {
   if (padded) notes.push(`${padded} cell${padded > 1 ? 's' : ''} added to short rows (striped)`);
   if (clipped) notes.push(`${clipped} span${clipped > 1 ? 's' : ''} cut to fit`);
   if (fixed) notes.push(`${fixed} overlapping span${fixed > 1 ? 's' : ''} fixed`);
-  return { model: sortCells(m), notes };
+  const unsure = cells.filter(c => c.uncertain).length;
+  if (unsure) notes.push(`${unsure} cell${unsure > 1 ? 's' : ''} the model was unsure of (yellow)`);
+  const skip = (table.getAttribute('data-skip-reason') || '').trim();
+  if (skip) notes.unshift(`the answer says: ${skip}`);
+  const res = { model: sortCells(m), notes };
+  const is = boxAttr(table, 'data-image-size', 2);  // our own HTML: the image its pixel boxes are on
+  if (is && is.every(v => v > 0)) res.imageSize = is;
+  return res;
 }
-function boxAttr(td) {
-  let v = td.getAttribute('data-bbox') || td.getAttribute('bbox');
+/* Table prompt v3 puts a cell's box in an attribute: data-bbox (Claude: pixels; GPT: 0-999), data-box_2d (Gemini,
+   [ymin, xmin, ymax, xmax] on 0-1000) or data-bbox_2d (Qwen, 0-1000); scaleBoxes turns it into pixels. */
+function boxAttr(td, name, n = 4) {
+  if (name) { const v = td.getAttribute(name); return v ? numsOf(v, n) : null; }
+  let v = td.getAttribute('data-bbox') || td.getAttribute('data-box_2d') || td.getAttribute('data-bbox_2d') || td.getAttribute('bbox');
   if (!v) { const t = (td.getAttribute('title') || '').match(/bbox\s+([-\d.\s,]+)/); v = t && t[1]; }
   if (!v) return null;
-  const n = String(v).replace(/[[\]()]/g, ' ').trim().split(/[\s,;]+/).map(Number);
-  return n.length === 4 && n.every(isFinite) ? n : null;
+  return numsOf(v, 4);
+}
+function numsOf(v, n) {
+  const a = String(v).replace(/[[\]()]/g, ' ').trim().split(/[\s,;]+/).map(Number);
+  return a.length === n && a.every(isFinite) ? a : null;
+}
+function polygonAttr(td) {  // data-polygon="[[x, y], [x, y], ...]": a tilted cell, as the tool writes it
+  const v = td.getAttribute('data-polygon');
+  if (!v) return null;
+  const a = String(v).replace(/[[\]()]/g, ' ').trim().split(/[\s,;]+/).map(Number);
+  if (a.length < 6 || a.length % 2 || !a.every(isFinite)) return null;
+  const pts = [];
+  for (let i = 0; i < a.length; i += 2) pts.push([a[i], a[i + 1]]);
+  return pts;
 }
 function resolveOverlaps(m) {
   let fixed = 0;
@@ -335,7 +358,15 @@ function modelFromAnswerJSON(raw) {
   }
   const res = modelFromJSON(obj, true);
   if (cut) res.notes.unshift('answer cut off: read up to its last whole cell');
+  boxInfo(res, obj);
   return res;
+}
+/* What a JSON answer says about its boxes: image_size (the image its pixel boxes are on) and box_frame (written by
+   prelabel_claude.py and table_prompt.py convert, e.g. "pixels of the original crop (converted from the gemini answer)"). */
+function boxInfo(res, obj) {
+  const is = obj.image_size;
+  if (Array.isArray(is) && is.length === 2 && is.every(v => +v > 0)) res.imageSize = is.map(Number);
+  if (typeof obj.box_frame === 'string') res.boxFrame = obj.box_frame;
 }
 function importSource(src) {
   if (!S.imports[src]) {
@@ -343,36 +374,101 @@ function importSource(src) {
     let res;
     try { res = p.kind === 'json' ? modelFromAnswerJSON(p.text) : modelFromHTML(p.text); }
     catch (e) { res = { model: null, notes: ['could not read: ' + e.message] }; }
-    if (res.model) scaleBoxes(res, (S.batch.box_formats || {})[src]);
+    if (res.model) {
+      const sent = p.meta && p.meta.image_prep && p.meta.image_prep.sent_size;  // a raw answer on the image as sent
+      if (!res.imageSize && !res.boxFrame && Array.isArray(sent) && sent.length === 2 && sent.every(v => +v > 0)) res.imageSize = sent.map(Number);
+      scaleBoxes(res, (S.batch.box_formats || {})[src], p.text);
+    }
     S.imports[src] = res;
   }
   return S.imports[src];
 }
 
-/* Boxes of a source given in another unit: norm1000 = [x0, y0, x1, y1] on 0-1000, gemini = [ymin, xmin, ymax, xmax] on 0-1000. */
-function scaleBoxes(res, fmt) {
+/* The unit of a source's boxes, as each model was asked for them (the prompt's frame):
+     pixels   [x0, y0, x1, y1] in pixels of the image (Claude: the runner already turned them into pixels of the crop)
+     norm1000 [x0, y0, x1, y1] on 0-1000 of the image (Qwen3-VL, key bbox_2d)
+     gemini   [ymin, xmin, ymax, xmax] on 0-1000 (Gemini, key box_2d: y first)
+     norm999  [x0, y0, x1, y1] on a 0-999 grid (GPT: pixel = v * (size - 1) / 999)
+   An answer that says its boxes are in pixels (box_frame, written when the runner or table_prompt.py convert already
+   turned them into pixels of the crop) is read as pixels. Else the unit in batch.json (make_batch --box-format
+   NAME=UNIT); without one, Gemini's key box_2d and Qwen's key bbox_2d tell it, else pixels. */
+const BOX_UNITS = {
+  pixels: 'pixels of the image',
+  norm1000: '[x0, y0, x1, y1] on 0–1000',
+  gemini: 'Gemini’s [ymin, xmin, ymax, xmax] on 0–1000',
+  norm999: '[x0, y0, x1, y1] on GPT’s 0–999 grid',
+};
+function boxUnitOf(fmt, raw, frame) {
+  if (/^\s*pixels\b/i.test(frame || '')) return { unit: 'pixels', why: 'frame' };
+  if (fmt && BOX_UNITS[fmt]) return { unit: fmt, why: 'batch' };
+  const t = String(raw || '');
+  if (/"box_2d"\s*:/.test(t)) return { unit: 'gemini', why: 'the key box_2d' };
+  if (/"bbox_2d"\s*:/.test(t)) return { unit: 'norm1000', why: 'the key bbox_2d' };
+  if (/<t[dh]\b[^>]*\sdata-box_2d\s*=/i.test(t)) return { unit: 'gemini', why: 'the attribute data-box_2d' };
+  if (/<t[dh]\b[^>]*\sdata-bbox_2d\s*=/i.test(t)) return { unit: 'norm1000', why: 'the attribute data-bbox_2d' };
+  return { unit: 'pixels', why: '' };
+}
+function scaleBoxes(res, fmt, raw) {
   const boxed = res.model.cells.filter(c => c.bbox);
-  if (!fmt || fmt === 'pixels' || !boxed.length) return;
+  if (!boxed.length) return;
+  const { unit, why } = boxUnitOf(fmt, raw, res.boxFrame);
+  res.boxUnit = unit;
+  if (why === 'frame' && fmt && fmt !== 'pixels' && BOX_UNITS[fmt])
+    res.notes.push(`boxes read as pixels: the file says “${res.boxFrame}”, though batch.json gives ${fmt} for this source`);
   const size = S.detail.image_size;
-  if (!size) { boxed.forEach(c => { c.bbox = null; c.polygon = null; }); res.notes.push('boxes dropped: image size unknown'); return; }
-  const [W, H] = size, sx = W / 1000, sy = H / 1000;
-  for (const c of boxed) {
-    const b = fmt === 'gemini' ? [c.bbox[1], c.bbox[0], c.bbox[3], c.bbox[2]] : c.bbox;
-    c.bbox = [b[0] * sx, b[1] * sy, b[2] * sx, b[3] * sy].map(v => Math.round(v * 10) / 10);
-    if (c.polygon) c.polygon = c.polygon.map(p => fmt === 'gemini' ? [p[1] * sx, p[0] * sy] : [p[0] * sx, p[1] * sy]);
+  if (unit !== 'pixels' && !size) { boxed.forEach(c => { c.bbox = null; c.polygon = null; }); res.notes.push('boxes dropped: image size unknown'); return; }
+  let fx = v => v, fy = v => v, swap = false;
+  if (unit === 'pixels') {
+    const was = res.imageSize;
+    if (size && was && (was[0] !== size[0] || was[1] !== size[1])) {  // pixels of an image of another size
+      fx = v => v * size[0] / was[0]; fy = v => v * size[1] / was[1];
+      res.notes.push(`boxes scaled from a ${was[0]}×${was[1]} image`);
+    }
+  } else {
+    const [W, H] = size, k = unit === 'norm999' ? [(W - 1) / 999, (H - 1) / 999] : [W / 1000, H / 1000];
+    fx = v => v * k[0]; fy = v => v * k[1]; swap = unit === 'gemini';
+    if (why !== 'batch') res.notes.push(`boxes read as ${BOX_UNITS[unit]} (${why})`);
   }
+  const r1 = v => Math.round(v * 10) / 10;
+  for (const c of boxed) {
+    const b = swap ? [c.bbox[1], c.bbox[0], c.bbox[3], c.bbox[2]] : c.bbox;
+    c.bbox = [r1(fx(b[0])), r1(fy(b[1])), r1(fx(b[2])), r1(fy(b[3]))];
+    if (c.polygon) c.polygon = c.polygon.map(p => (swap ? [fx(p[1]), fy(p[0])] : [fx(p[0]), fy(p[1])]));
+  }
+  if (!size) return;
+  // boxes that do not fit the image: most likely a wrong unit
+  const [W, H] = size, mx = W * 0.03, my = H * 0.03;
+  const out = boxed.filter(c => c.bbox[0] < -mx || c.bbox[1] < -my || c.bbox[2] > W + mx || c.bbox[3] > H + my).length;
+  const maxX = Math.max(...boxed.map(c => c.bbox[2])), maxY = Math.max(...boxed.map(c => c.bbox[3]));
+  const cover = unit === 'pixels' && !res.imageSize && maxX < W * 0.75 && maxY < H * 0.75;
+  if (out > boxed.length * 0.1) res.notes.push(`${out} of ${boxed.length} boxes go past the image: is the box unit right? (read as ${BOX_UNITS[unit]})`);
+  // read as pixels, but they fill 0-1000 on both axes and not the image (a table crop is mostly table): 0-1000 or 0-999?
+  else if (unit === 'pixels' && maxX <= 1000 && maxY <= 1000 && maxX >= 850 && maxY >= 850 && (maxX < W * 0.85 || maxY < H * 0.85))
+    res.notes.push(`the boxes fill 0–1000 but not this ${W}×${H} image: maybe they are on 0–1000 or GPT’s 0–999 grid, not in pixels (make_batch --box-format)`);
+  else if (cover) res.notes.push(`the boxes cover only the top-left ${Math.round(maxX / W * 100)}% × ${Math.round(maxY / H * 100)}% of the image: are they in pixels of a smaller copy (the image as sent)? Its size is not known here`);
 }
 
-function toHTML(m) {
+/* The table as HTML in the shape of table prompt v3 (one format for ground truth, pre-annotations and model answers):
+   <th> for headings, rowspan / colspan, data-bbox="[x0, y0, x1, y1]" in pixels of the image (its size in
+   data-image-size on <table>), data-polygon for a tilted box, data-uncertain="true" for a cell marked Unclear,
+   data-skip-reason for a skipped table. Row and column boxes are not written. */
+function toHTML(m, info = {}) {
   const s = slotsOf(m);
-  const lines = ['<table>'];
+  const r1 = v => String(Math.round(v * 10) / 10);
+  const list = a => '[' + a.map(r1).join(', ') + ']';
+  const ta = (info.imageSize ? ` data-image-size="${list(info.imageSize)}"` : '') + (info.skipReason ? ` data-skip-reason="${escAttr(info.skipReason)}"` : '');
+  const lines = [`<table${ta}>`];
   for (let r = 0; r < m.nRows; r++) {
     let row = '<tr>';
     for (let k = 0; k < m.nCols; k++) {
       const c = m.cells[s[r][k]];
       if (c.r !== r || c.c !== k) continue;
       const tag = c.header ? 'th' : 'td';
-      row += `<${tag}${c.rs > 1 ? ` rowspan="${c.rs}"` : ''}${c.cs > 1 ? ` colspan="${c.cs}"` : ''}>${richHTML(c.text, esc, v => esc('$' + v + '$'))}</${tag}>`;
+      const at = (c.rs > 1 ? ` rowspan="${c.rs}"` : '') + (c.cs > 1 ? ` colspan="${c.cs}"` : '')
+        + (c.bbox ? ` data-bbox="${list(c.bbox)}"` : '')
+        + (c.polygon ? ` data-polygon="[${c.polygon.map(list).join(', ')}]"` : '')
+        + (c.unclear ? ' data-uncertain="true"' : '');
+      row += `<${tag}${at}>${richHTML(c.text, esc, v => esc('$' + v + '$'))}</${tag}>`;
     }
     lines.push(row + '</tr>');
   }
@@ -748,7 +844,7 @@ function annotationJSON() {
     cursor: [S.sel.ar, S.sel.ac],
     rev: S.meta.rev || 0,
     created: S.meta.created || undefined,
-    html: toHTML(m),
+    html: toHTML(m, { imageSize: d.image_size, skipReason: S.meta.status === 'skipped' ? S.meta.skip_reason : null }),
   };
 }
 async function save(force) {
@@ -792,8 +888,9 @@ window.addEventListener('beforeunload', e => {
   try {
     const tid = S.tid;
     fetch(`/api/annotation/${encodeURIComponent(tid)}?${q()}`, { method: 'PUT', keepalive: true, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(annotationJSON()) })
-      .then(r => r.ok ? r.json() : null).then(res => { if (res && S.tid === tid) { S.meta.rev = res.rev; } });  // if the person stays on the page
-  } catch (err) { /* body too large for keepalive: the prompt below still warns */ }
+      .then(r => r.ok ? r.json() : null).then(res => { if (res && S.tid === tid) { S.meta.rev = res.rev; } })  // if the person stays on the page
+      .catch(() => { /* body over the 64 KB keepalive limit (a big table): the prompt below still warns */ });
+  } catch (err) { /* idem, in browsers that throw at once */ }
   e.preventDefault(); e.returnValue = '';
 });
 
@@ -4670,19 +4767,19 @@ function fileSource(fname, raw) {
     if (/^([{[]|```)/.test(head)) {
       const { obj, cut } = parseAnswerJSON(text);
       if (obj && Array.isArray(obj.cells)) {
-        set(modelFromJSON(obj, !obj.schema));  // a saved annotation as it is; a model's answer repaired
+        const res = modelFromJSON(obj, !obj.schema);  // a saved annotation as it is; a model's answer repaired
+        if (res.model) {
+          boxInfo(res, obj);
+          if (obj.schema) res.boxFrame = res.boxFrame || 'pixels (a saved annotation)';
+          scaleBoxes(res, null, text);  // the unit of the boxes, as for a batch source (pixels scaled by image_size)
+        }
+        set(res);
         if (cut) src.notes.unshift('answer cut off: read up to its last whole cell');
         if (obj.annotator) src.name = `file ${fname} (${obj.annotator})`;
         if (obj.table_id && obj.table_id !== S.tid) src.notes.push(`this file is for the table ${obj.table_id}`);
-        const size = S.detail.image_size, was = obj.image_size;
-        if (src.model && size && Array.isArray(was) && was.length === 2 && (was[0] !== size[0] || was[1] !== size[1]) && was[0] > 0 && was[1] > 0) {
-          const sx = size[0] / was[0], sy = size[1] / was[1];
-          for (const c of src.model.cells) {
-            if (c.bbox) c.bbox = [c.bbox[0] * sx, c.bbox[1] * sy, c.bbox[2] * sx, c.bbox[3] * sy];
-            if (c.polygon) c.polygon = c.polygon.map(p => [p[0] * sx, p[1] * sy]);
-          }
-          src.notes.push(`boxes scaled from a ${was[0]}×${was[1]} image`);
-        } else if (obj.image_sha256 && S.detail.image_sha256 && obj.image_sha256 !== S.detail.image_sha256) src.notes.push('made on another image: the boxes may not fit');
+        const size = S.detail.image_size, was = res.imageSize;
+        if (!(size && was && (was[0] !== size[0] || was[1] !== size[1])) && obj.image_sha256 && S.detail.image_sha256 && obj.image_sha256 !== S.detail.image_sha256)
+          src.notes.push('made on another image: the boxes may not fit');
       } else {
         const html = findTableHTML(obj);
         if (!html) throw new Error('no table in this JSON (it needs "cells" and "n_rows", or an HTML table)');
