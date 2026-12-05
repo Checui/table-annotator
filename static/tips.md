@@ -84,6 +84,8 @@ How to do things quickly in the tool.
   grid bar: top or left instead): your other lines stay, and the table gets the new empty row too. **Options ▾**, "Move
   all lines…", spreads all the lines evenly instead. **Even** spaces them evenly at any time. The Options button is
   blue when one of its settings is not the usual one.
+- Dragging a border moves the inner lines along, so they keep their spacing. To move the border alone: **Alt**+drag,
+  or untick **Options ▾**, "Moving a border moves the inner lines too" (then **Alt**+drag takes them along).
 - **Options ▾**, "Keep the boxes I drew or fixed by hand": ticked, the boxes you drew, moved or resized ("box ✓"
   above the image) stay as they are when the lines move; unticked, the lines give every cell its box, yours too. The
   panel says how many such boxes the table has.

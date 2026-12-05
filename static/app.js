@@ -1952,9 +1952,10 @@ $('#imgview').addEventListener('pointercancel', () => { pan = null; if (BX.drag)
 $('#guide-on').addEventListener('change', () => { LS.set('guide', $('#guide-on').checked); drawGuide(); });
 $('#g-keep').addEventListener('change', () => { if (BX.grid && !BX.gridFresh && gridSteps() && !gridSizeDiffers()) { gridPush(); gridLive(); } });
 $('#g-moveall').checked = !!LS.get('gmoveall', false);
+$('#g-follow').checked = LS.get('gfollow', true) !== false;
 $('#g-side-h').value = LS.get('gsideh', 'end') === 'start' ? 'start' : 'end';
 $('#g-side-v').value = LS.get('gsidev', 'end') === 'start' ? 'start' : 'end';
-for (const [id, key] of [['#g-moveall', 'gmoveall'], ['#g-side-h', 'gsideh'], ['#g-side-v', 'gsidev']]) {
+for (const [id, key] of [['#g-moveall', 'gmoveall'], ['#g-follow', 'gfollow'], ['#g-side-h', 'gsideh'], ['#g-side-v', 'gsidev']]) {
   const el = $(id);
   el.addEventListener('change', () => { LS.set(key, el.type === 'checkbox' ? el.checked : el.value); gridOptsMark(); });
   el.addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); gridOpts(false); } e.stopPropagation(); });  // arrows and Enter here are not table keys
@@ -1971,7 +1972,7 @@ function gridOpts(open) {
   if (!open) $('#gridwrap').focus({ preventScroll: true });
 }
 function gridOptsMark() {
-  const on = $('#g-moveall').checked || $('#g-side-h').value === 'start' || $('#g-side-v').value === 'start' || $('#g-keep').checked;
+  const on = $('#g-moveall').checked || !$('#g-follow').checked || $('#g-side-h').value === 'start' || $('#g-side-v').value === 'start' || $('#g-keep').checked;
   $('#g-optbtn').classList.toggle('on', on);
   gridKeepNote();
 }
@@ -3999,7 +4000,8 @@ function gridLineName(ax, i) {
 function gridLineHint(h) {
   if (h.end !== null) return 'Round end: drag it to tilt the line (the other end stays) · at a corner, the direction of the drag picks the border';
   const row = h.ax === 'h', border = h.i === 0 || h.i === BX.grid[h.ax].length - 1;
-  return `${gridLineName(h.ax, h.i)}: drag ${row ? 'up or down' : 'left or right'} to move it${border ? ' (the inner lines follow; Alt+drag: the border alone)' : ''} · click it, then ${row ? '↑ ↓' : '← →'}: a little at a time (Shift: more)${border ? ' · right-click: make it parallel to another line' : gridFit() ? ' · right-click: parallel to the next line or a border, remove it, or merge the two cells across it there' : ' · right-click: parallel to the next line or a border, or remove it'}`;
+  const follow = border && $('#g-follow').checked;
+  return `${gridLineName(h.ax, h.i)}: drag ${row ? 'up or down' : 'left or right'} to move it${border ? (follow ? ' (the inner lines follow; Alt+drag: the border alone)' : ' (alone, the inner lines stay; Alt+drag: they follow)') : ''} · click it, then ${row ? '↑ ↓' : '← →'}: a little at a time (Shift: more)${border ? ' · right-click: make it parallel to another line' : gridFit() ? ' · right-click: parallel to the next line or a border, remove it, or merge the two cells across it there' : ' · right-click: parallel to the next line or a border, or remove it'}`;
 }
 /* Is p inside the outline of the grid? Which line of axis ax is nearest to p? */
 function gridInside(p) {
@@ -4090,8 +4092,9 @@ function gridDrag(d, p) {
   }
   const g = BX.grid, o = d.orig, { ax, i, end } = d.hit, line = o[ax][i], last = o[ax].length - 1;
   const ends = visEnds(o, ax, i), delta = gPos(ax, p) - gPos(ax, d.start);
-  // an outer line (the border of the table) takes the inner lines along, in proportion; Alt: it moves alone
-  const scale = (i === 0 || i === last) && last > 1 && !d.alone;
+  // an outer line (the border of the table) takes the inner lines along, in proportion, or moves alone: "Moving a
+  // border moves the inner lines too" in Options ▾; Alt does the other one for this drag
+  const scale = (i === 0 || i === last) && last > 1 && $('#g-follow').checked !== !!d.alone;
   const lim = a => !scale ? gLimits(o, ax, i, a)
     : i === 0 ? [0, gAt(ax, o[ax][last], a) - 2 * last] : [gAt(ax, o[ax][0], a) + 2 * last, gSpan(ax)];
   if (end === null) {  // move the whole line
@@ -6019,7 +6022,7 @@ function helpSections() {
     ['Ctrl+H', 'Hide the boxes and grid lines, to see the page under them', 'Tap it: hidden until you tap it again (or tick “Show boxes” / “Show lines” above the image). Hold it: hidden only while you hold it. Also in View. Another key: [⌨] (or right-click “Show boxes”).'],
     ['Delete', 'Remove the box of the selected cells'],
     ['Esc', 'Cancel the box being drawn'],
-    ['[Grid]', 'Give every cell its box at once, from lines on the row and column borders', 'Start from the boxes the cells have (the model’s or drawn by hand) or from a uniform grid you move by hand. The boxes follow the lines as you move them and are saved: no button to press. [Close grid], {Enter} or {Esc} closes it; [Cancel] puts the boxes back as they were. Drag the outer border: the inner lines follow; with {Alt}, alone. Drag a round end to tilt a line. While the grid is open, {Ctrl+Z} undoes the last change, of the lines or of the table.'],
+    ['[Grid]', 'Give every cell its box at once, from lines on the row and column borders', 'Start from the boxes the cells have (the model’s or drawn by hand) or from a uniform grid you move by hand. The boxes follow the lines as you move them and are saved: no button to press. [Close grid], {Enter} or {Esc} closes it; [Cancel] puts the boxes back as they were. Drag the outer border: the inner lines follow (or not: “Moving a border moves the inner lines too” in [Options ▾]); {Alt}+drag does the other one. Drag a round end to tilt a line. While the grid is open, {Ctrl+Z} undoes the last change, of the lines or of the table.'],
     ['drag in the grid', 'Moves the nearest line: up or down the nearest row line, left or right the nearest column line', 'No need to hit the line: the lines that would move are shown dashed, the hint under the image says what a drag does. Shift+drag draws a new outline.'],
     ['tint and dotted lines in the grid', 'A merged cell of the table', 'The parts of the lines inside a merged cell are dotted: no border there in the table. The hint under the image names the merged cell under the pointer. Shown while the grid has the size of the table.'],
     ['right-click in the grid: merge or split', 'Merge two cells across a line, split a merged cell, or merge a cell with the one above, below, left or right', 'On a line between two cells: Merge across this line (only there; Remove this line joins the whole rows). On a dotted part or inside a merged cell: Split, the text stays in the first part. The boxes follow the lines; {Ctrl+Z} undoes it. Only while the grid has the size of the table.'],
@@ -6030,6 +6033,7 @@ function helpSections() {
     ['✕ Remove lines (grid bar)', 'Then click a line: it goes, the other lines stay', 'A border too: the next line becomes the border. When the grid has the size of the table, an empty row or column of the table goes with it; one with text stays (the boxes wait until the sizes match). Or click a line, then {Delete}. Esc: done.'],
     ['rows × columns (grid bar)', 'Another number of rows or columns', 'Rows are added or removed at the bottom and on the right ([Options ▾] of the grid bar: top or left instead): a new row goes outside the grid, as high as the row there; your other lines stay. With “Move all lines” (Options ▾), all the lines are spread evenly again. When the grid had the size of the table, the table gets the same rows or columns (empty) at the same side, so the boxes keep following. Otherwise the boxes wait until the sizes match; [Close grid] resizes the table at those sides, after asking.'],
     ['[▦ Back to grid]', 'After the grid: open it again with the same lines', 'Move them: the boxes follow (the boxes you drew or fixed by hand stay with “Keep the boxes I drew or fixed by hand”). {Ctrl+Z} right after closing the grid does the same.'],
+    ['Moving a border moves the inner lines too (grid bar, Options ▾)', 'Whether the inner lines follow when you drag a border', 'Ticked (the usual): dragging the top, bottom, left or right border, or tilting it by its round end, moves the inner lines too, in proportion, so they keep their spacing. Unticked: the border moves alone and the inner lines stay (the Options button is then blue). {Alt}+drag does the other one, for that drag only. Arrow keys always move a border alone. Remembered.'],
     ['Keep the boxes I drew or fixed by hand (grid bar, Options ▾)', 'Whether the lines also replace the boxes you made by hand', 'Ticked: a box you drew (▭ Box, ⬠ Polygon), moved or resized stays as it is when the lines move; the bar above the image says “box ✓” for it. The other cells get their box from the lines. Unticked: the lines give every cell its box, yours too. It is ticked by itself when the grid opens on a table with such boxes (the Options button is then blue); the panel says how many there are.'],
     ['[Fit to ink]', 'Shrink the box to the writing inside it', 'Ruled lines are ignored; it never grows a box.'],
     ['[More ▾]', 'Take the boxes of a model, or remove all boxes'],
